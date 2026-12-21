@@ -1,0 +1,2 @@
+Latin Modern Roman fonts (c) GUST e-foundry, distributed under the GUST Font License
+(http://www.gust.org.pl/projects/e-foundry/licenses). Used so the on-screen preview matches LaTeX output.

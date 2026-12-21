@@ -1,0 +1,458 @@
+// Property panel.
+// Whole object selected → standard Line / Fill / Text / Opacity controls that apply to every part,
+// then the object's own options, then a list of its parts.
+// A part selected (side, vertex, label, angle mark ...) → the same standard controls, stored as
+// overrides for that part only, plus any features the part offers (labels, ticks, angle marks ...).
+import { TYPES, getFields } from '../core/registry.js';
+import { makeContext, renderObject } from '../core/scene.js';
+import { FONT_SIZE_OPTIONS } from '../core/text.js';
+import { DEFAULT_PALETTE, PALETTE_THEMES } from '../core/store.js';
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const getPath = (o, path) => path.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
+function setPath(o, path, v) {
+  const ks = path.split('.');
+  const last = ks.pop();
+  const t = ks.reduce((a, k) => (a[k] ??= {}), o);
+  if (v === undefined) delete t[last]; else t[last] = v;
+}
+const STYLE_KEYS = new Set(['color', 'lw', 'dash', 'fill', 'fillOpacity', 'fontSize', 'textColor', 'opacity', 'arrow']);
+const OBJ_TO_PS = { color: 'color', lw: 'lw', dash: 'dash', fill: 'fill', fillOpacity: 'fillOpacity', textColor: 'textColor', fontSize: 'size', arrow: 'arrow', opacity: 'opacity' };
+const DASHES = [['solid', '<svg viewBox="0 0 30 8"><path d="M2 4H28"/></svg>'], ['dashed', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="5 4"/></svg>'], ['dotted', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="0.1 4" stroke-linecap="round"/></svg>']];
+const ARROWS = [['none', '—'], ['end', '→'], ['start', '←'], ['both', '↔']];
+const EXPR_KEYS = new Set(['expr', 'upper', 'lower']);
+const FMT = { plain: (x) => +x.toFixed(2), pt: (x) => `${+x.toFixed(2)} pt`, pct: (x) => `${Math.round(x * 100)}%` };
+const isStroked = (p) => p.k !== 'hit' && p.k !== 'text' && p.k !== 'dot' && p.k !== 'region' && p.color !== 'none' && (p.lw ?? 0.8) > 0;
+
+export class PropertiesPanel {
+  constructor(host, store, editor) {
+    this.host = host;
+    this.store = store;
+    this.editor = editor;
+    this.actions = [];
+    host.addEventListener('input', (e) => this._onInput(e, false));
+    host.addEventListener('change', (e) => this._onInput(e, true));
+    host.addEventListener('click', (e) => this._onClick(e));
+    store.on((reason, source) => this._onStore(reason, source));
+    this.build();
+  }
+
+  _onStore(reason, source) {
+    if (reason === 'change' && source === 'props') { if (this._structural) { this._structural = false; this.build(); } return; }
+    if (reason === 'change') { this._schedule(); return; }
+    if (reason === 'settings') { if (!this.store.selectedObject) this.build(); return; }
+    this.build();
+  }
+
+  _schedule() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => {
+      this._raf = null;
+      if (this.host.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      this.build();
+    });
+  }
+
+  // -------------------------------------------------------------------- controls
+  palette() { return this.store.settings.palette || DEFAULT_PALETTE; }
+  swatches(b, val, { none = false } = {}) {
+    const v = String(val || '').toLowerCase();
+    const pal = this.palette();
+    const custom = v && v !== 'none' && !pal.map((c) => c.toLowerCase()).includes(v);
+    return `<div class="pp-swatches">${none ? `<button class="sw none${!v || v === 'none' ? ' on' : ''}" data-b="${b}" data-v="none" title="No colour (none)"></button>` : ''}${pal.map((c) => `<button class="sw${c.toLowerCase() === v ? ' on' : ''}" style="--c:${c}" data-b="${b}" data-v="${c}" title="${c}"></button>`).join('')}<label class="sw custom${custom ? ' on' : ''}" title="Custom colour" style="${custom ? `--c:${v}` : ''}"><input type="color" data-b="${b}" value="${/^#[0-9a-f]{6}$/.test(v) ? v : '#888888'}"></label></div>`;
+  }
+  slider(b, val, min, max, step, fmt = 'plain') {
+    const v = val ?? min;
+    return `<div class="pp-slider"><input type="range" data-b="${b}" data-t="num" data-fmt="${fmt}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${FMT[fmt](+v)}</output></div>`;
+  }
+  seg(b, val, options, t = 'str') {
+    return `<div class="pp-seg">${options.map(([v, l]) => `<button data-b="${b}" data-v="${esc(v)}" data-t="${t}" class="${String(v) === String(val) ? 'on' : ''}" title="${esc(typeof l === 'string' && !l.startsWith('<') ? l : v)}">${l}</button>`).join('')}</div>`;
+  }
+  toggle(b, val, label) { return `<label class="pp-toggle"><input type="checkbox" data-b="${b}" ${val ? 'checked' : ''}><span></span>${esc(label)}</label>`; }
+  stepper(b, val, min = 0, max = 99) { return `<div class="pp-stepper"><button data-step="-1" data-b="${b}" data-min="${min}" data-max="${max}">−</button><span>${val ?? 0}</span><button data-step="1" data-b="${b}" data-min="${min}" data-max="${max}">+</button></div>`; }
+  /** Data table: one row per item (points, bars, box plots ...), with add/remove buttons. */
+  tableHTML(f, o, bPrefix) {
+    const rows = getPath(o, f.key) || [];
+    this.actions.push(f);
+    const fi = this.actions.length - 1;
+    const cell = (c, r, i) => {
+      const b = `${bPrefix}${f.key}.${i}.${c.key}`, v = getPath(r, c.key);
+      if (c.type === 'check') return `<td class="c"><input type="checkbox" data-b="${b}" ${v ? 'checked' : ''} title="${esc(c.title || c.label)}"></td>`;
+      if (c.type === 'colour') return `<td class="c"><input type="color" data-b="${b}" value="${esc(v || '#888888')}"></td>`;
+      return `<td><input type="${c.type === 'number' ? 'number' : 'text'}" ${c.type === 'number' ? 'data-t="num" step="any"' : ''} data-b="${b}" value="${esc(v ?? '')}" spellcheck="false"></td>`;
+    };
+    const head = f.columns.map((c, ci) => (c.head
+      ? `<th><div class="th-edit"><input type="text" data-b="${bPrefix}${c.head}" value="${esc(getPath(o, c.head))}" title="Series name">${f.removeCol && (getPath(o, f.key)?.[0]?.values?.length ?? 2) > 1 ? `<button data-act="tcolrm" data-i="${fi}" data-c="${ci - 1}" title="Remove this series">×</button>` : ''}</div></th>`
+      : `<th>${esc(c.label)}</th>`)).join('');
+    return `<div class="pp-row"><label>${esc(f.label)}</label>
+      <div class="pp-table-wrap"><table class="pp-table"><thead><tr>${head}<th></th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr>${f.columns.map((c) => cell(c, r, i)).join('')}<td class="c">${rows.length > (f.min ?? 0) ? `<button class="pp-trm" data-act="trow-rm" data-i="${fi}" data-r="${i}" title="Remove row">×</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="pp-btnrow"><button class="pp-btn" data-act="trow-add" data-i="${fi}">${esc(f.addLabel || '+ Add row')}</button>${f.addCol ? `<button class="pp-btn" data-act="tcol-add" data-i="${fi}">${esc(f.addColLabel || '+ Add column')}</button>` : ''}</div></div>`;
+  }
+
+  /** Text box with a maths-keyboard button. expr = formula box (keyboard types sqrt(), pi ...). */
+  textBox(b, v, { area = false, rows = 2, expr = false, plain = false, placeholder = '' } = {}) {
+    const kb = expr ? 'data-kb="expr"' : '';
+    const box = area
+      ? `<textarea data-b="${b}" rows="${rows || 2}" spellcheck="false" ${kb} placeholder="${esc(placeholder)}">${esc(v)}</textarea>`
+      : `<input type="text" data-b="${b}" value="${esc(v)}" spellcheck="false" ${kb} placeholder="${esc(placeholder)}">`;
+    if (plain) return box;
+    return `<div class="pp-textbox">${box}<button class="pp-kb" data-act="kb" data-for="${b}" title="Maths keyboard">⌨</button></div>`;
+  }
+  row(label, control, cls = '') { return `<div class="pp-row ${cls}">${label ? `<label>${esc(label)}</label>` : ''}${control}</div>`; }
+  section(title, body, open = true) { return body ? `<details class="pp-sec" ${open ? 'open' : ''}><summary>${esc(title)}</summary>${body}</details>` : ''; }
+
+  /** Render a type's field schema (used for options and part features). */
+  fieldsHTML(fields, o, bPrefix = 'o:') {
+    return fields.map((f) => {
+      if (f.show && !f.show(o)) return '';
+      if (f.key && STYLE_KEYS.has(f.key)) return '';
+      const b = f.key ? `${bPrefix}${f.key}` : '';
+      let v = f.key ? getPath(o, f.key) : undefined;
+      if (v === undefined && f.fallback !== undefined) v = f.fallback;
+      const help = f.help ? `<div class="pp-help">${esc(f.help)}</div>` : '';
+      switch (f.type) {
+        case 'heading': return `<h6>${esc(f.label)}</h6>`;
+        case 'row': return this.row(f.label, `<div class="pp-inline">${f.fields.map((g) => `<div>${this.fieldsHTML([{ ...g, inline: true }], o, bPrefix)}</div>`).join('')}</div>`);
+        case 'checkbox': case 'toggle': return this.toggle(b, v, f.label) + help;
+        case 'range': case 'slider': return this.row(f.label, this.slider(b, v, f.min ?? 0, f.max ?? 1, f.step ?? 0.05)) + help;
+        case 'segmented': return this.row(f.label, this.seg(b, v, f.options, f.numeric ? 'num' : 'str')) + help;
+        case 'stepper': return this.row(f.label, this.stepper(b, v, f.min, f.max), 'pp-row-inline') + help;
+        case 'select': return this.row(f.inline ? '' : f.label, `${f.inline ? `<small>${esc(f.label)}</small>` : ''}<select data-b="${b}" data-t="${f.numeric ? 'num' : 'str'}">${f.options.map(([val, l]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`) + help;
+        case 'color': return this.row(f.label, this.swatches(b, v, { none: f.none !== false })) + help;
+        case 'axes': {
+          const axes = this.store.objects.filter((x) => x.type === 'axes');
+          if (axes.length < 2) return '';
+          return this.row(f.label, `<select data-b="${b}">${axes.map((a, i) => `<option value="${a.id}" ${a.id === v ? 'selected' : ''}>${esc(a.name || `Axes ${i + 1}`)}</option>`).join('')}</select>`);
+        }
+        case 'number': return this.row(f.inline ? '' : f.label, `${f.inline ? `<small>${esc(f.label)}</small>` : ''}<input type="number" data-b="${b}" data-t="num" step="${f.step ?? 'any'}" value="${v ?? ''}">`) + help;
+        case 'textarea': return this.row(f.label, this.textBox(b, v, { area: true, rows: f.rows })) + help;
+        case 'multicheck': {
+          const set = new Set(v || []);
+          return this.row(f.label, `<div class="pp-multi">${f.options.map(([val, l]) => `<label><input type="checkbox" data-multi="${b}" value="${esc(val)}" ${set.has(val) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>`);
+        }
+        case 'button': {
+          this.actions.push(f);
+          return `<button class="pp-btn${f.run ? ' pp-btn-wide' : ''}" data-act="field" data-i="${this.actions.length - 1}">${esc(f.label)}</button>`;
+        }
+        case 'table': return this.tableHTML(f, o, bPrefix);
+        default: return this.row(f.inline ? '' : f.label, `${f.inline ? `<small>${esc(f.label)}</small>` : ''}${this.textBox(b, v, { expr: EXPR_KEYS.has(f.key), plain: f.inline })}`) + help;
+      }
+    }).join('');
+  }
+
+  // -------------------------------------------------------------------- build
+  build() {
+    const scroll = this.host.scrollTop;
+    this.actions = [];
+    const o = this.store.selectedObject;
+    if (!o) this.host.innerHTML = this._emptyHTML();
+    else if (this.store.part) this.host.innerHTML = this._partHTML(o, this.store.part);
+    else this.host.innerHTML = this._objectHTML(o);
+    this.host.scrollTop = scroll;
+  }
+
+  _prims(o) { return renderObject(o, makeContext(this.store.objects)); }
+
+  _header(o, part) {
+    const def = TYPES[o.type];
+    const name = o.name || def.label;
+    const crumbs = part
+      ? `<button class="pp-crumb" data-act="whole">${esc(name)}</button><span class="pp-sep">›</span><b>${esc(def.partName?.(o, part) ?? part)}</b>`
+      : `<b>${esc(name)}</b>`;
+    const actions = part
+      ? `<button data-act="hidepart" title="Hide this part">👁‍🗨</button><button data-act="resetpart" title="Reset this part's style">⟲</button>`
+      : `<button data-act="duplicate" title="Duplicate (Ctrl+D)">⧉</button><button data-act="up" title="Bring forward">▲</button><button data-act="down" title="Send backward">▼</button><button data-act="delete" class="danger" title="Delete (Del)">🗑</button>`;
+    return `<div class="pp-head"><div class="pp-crumbs">${crumbs}</div><div class="pp-actions">${actions}</div></div>`;
+  }
+
+  /** The words of a label always come first. */
+  _textFirst(bind, value, label = 'Text', multiline = false) {
+    if (!bind) return '';
+    return `<div class="pp-textfirst">${this.row(label, this.textBox(bind, value, { area: multiline, rows: 2, placeholder: 'Type a label… (⌨ for maths)' }))}</div>`;
+  }
+
+  _styleSections(get, b, has) {
+    let html = '';
+    if (has.line) {
+      html += this.section('Line',
+        this.row('Colour', this.swatches(b('color'), get('color'), { none: true }))
+        + this.row('Thickness', this.slider(b('lw'), get('lw') ?? 0.8, 0, 4, 0.1, 'pt'))
+        + this.row('Style', this.seg(b('dash'), get('dash') ?? 'solid', DASHES))
+        + (has.arrow ? this.row('Arrows', this.seg(b('arrow'), get('arrow') ?? 'none', ARROWS)) : ''));
+    }
+    if (has.fill) {
+      html += this.section('Fill',
+        this.row('Colour', this.swatches(b('fill'), (get('fillOpacity') ?? 0) > 0 && get('fill') !== 'none' ? get('fill') : 'none', { none: true }))
+        + this.row('Opacity', this.slider(b('fillOpacity'), get('fillOpacity') ?? 0, 0, 1, 0.05, 'pct')));
+    }
+    if (has.point) {
+      html += this.section('Point',
+        this.row('Colour', this.swatches(b('color'), get('color')))
+        + this.row('Size', this.slider(b('r'), get('r') ?? 2, 0.5, 5, 0.25, 'pt')));
+    }
+    if (has.text) {
+      html += this.section('Text style',
+        this.row('Size', `<select data-b="${b(has.sizeKey)}">${FONT_SIZE_OPTIONS.map(([k, l]) => `<option value="${k}" ${k === (get(has.sizeKey) ?? 'normalsize') ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
+        + this.row('Colour', this.swatches(b('textColor'), get('textColor')))
+        + (has.bold ? this.toggle(b('bold'), get('bold'), 'Bold') : '')
+        + (has.moved ? '<button class="pp-btn" data-act="resetpos">Put label back in its automatic position</button>' : ''));
+    }
+    html += this.section('Opacity', this.slider(b('opacity'), get('opacity') ?? 1, 0.05, 1, 0.05, 'pct'), false);
+    return html;
+  }
+
+  _objectHTML(o) {
+    const def = TYPES[o.type];
+    const get = (k) => o[k];
+    const b = (k) => `o:${k}`;
+    const has = {
+      line: 'lw' in o && 'color' in o, arrow: 'arrow' in o, fill: 'fillOpacity' in o && 'fill' in o,
+      text: 'fontSize' in o, sizeKey: 'fontSize',
+    };
+    const mainKey = def.textKey?.(o, 'text') ?? def.textKey?.(o, 'label') ?? null;
+    const fields = getFields(o).filter((f) => !(f.key && STYLE_KEYS.has(f.key)) && f.key !== mainKey);
+    const opts = this.fieldsHTML(fields, o);
+    const dataFirst = fields.some((f) => f.type === 'table');
+    // parts list
+    const prims = this._prims(o);
+    const parts = [...new Set(prims.map((p) => p.part).filter((p) => p && p !== 'main' && def.partName?.(o, p) !== undefined))];
+    const hidden = Object.entries(o.ps || {}).filter(([, v]) => v.hide).map(([k]) => k);
+    const chips = parts.map((p) => `<button class="pp-chip" data-act="part" data-part="${esc(p)}">${esc(def.partName(o, p))}</button>`).join('')
+      + hidden.map((p) => `<button class="pp-chip hidden" data-act="showpart" data-part="${esc(p)}" title="Show again">👁 ${esc(def.partName?.(o, p) ?? p)}</button>`).join('');
+    return this._header(o, null)
+      + `<div class="pp-body">`
+      + this._textFirst(mainKey && `o:${mainKey}`, mainKey && getPath(o, mainKey), o.type === 'text' ? 'Text' : 'Label', o.type === 'text')
+      + (parts.length ? '<div class="pp-help pp-tip">Tip: click a selected object again to pick out one part (a side, a label…).</div>' : '')
+      // charts: the data table comes first
+      + (dataFirst ? this.section('Data & options', opts) : '')
+      + this._styleSections(get, b, has)
+      + (dataFirst ? '' : this.section(o.type.match(/venn|tree/) ? 'Data & options' : 'Options', opts))
+      + (def.transform ? this.section('Rotate & flip', `<div class="pp-xf">
+          <button class="pp-btn" data-act="xf" data-k="ccw" title="Rotate 90° anticlockwise">⟲ 90°</button>
+          <button class="pp-btn" data-act="xf" data-k="cw" title="Rotate 90° clockwise">⟳ 90°</button>
+          <button class="pp-btn" data-act="xf" data-k="fliph" title="Flip left ↔ right">⇋ Flip</button>
+          <button class="pp-btn" data-act="xf" data-k="flipv" title="Flip upside down">⇵ Flip</button></div>
+          <div class="pp-xf"><span>Rotate by</span><input type="number" class="xf-angle" value="45" step="5"><span>°</span><button class="pp-btn" data-act="xf" data-k="rotby">Rotate</button></div>
+          <div class="pp-help">Or drag the round handle above the selection (snaps to 15°; hold Shift for any angle).</div>`, false) : '')
+      + (chips ? this.section('Parts', `<div class="pp-chips">${chips}</div>`) : '')
+      + '</div>';
+  }
+
+  _partHTML(o, part) {
+    const def = TYPES[o.type];
+    const prims = this._prims(o).filter((p) => p.part === part && p.k !== 'hit');
+    const ov = o.ps?.[part] || {};
+    const stroked = prims.find(isStroked), dot = prims.find((p) => p.k === 'dot'), text = prims.find((p) => p.k === 'text');
+    const fillp = prims.find((p) => (p.fill && p.fill !== 'none') || p.fillable);
+    const first = { color: (stroked || dot)?.color, lw: stroked?.lw, dash: stroked?.dash, arrow: stroked?.arrow, fill: fillp?.fill, fillOpacity: fillp?.fillOpacity ?? 0, textColor: text?.color, size: text?.size, bold: text?.bold, r: dot?.r };
+    const get = (k) => (ov[k] ?? first[k]);
+    const b = (k) => `p:${k}`;
+    const textKey = def.textKey?.(o, part);
+    const has = {
+      line: !!stroked, arrow: prims.some((p) => p.arrowable && !p.closed), fill: !!fillp, point: !!dot && !stroked, text: !!text, sizeKey: 'size', bold: true,
+      textBind: text ? (textKey ? `o:${textKey}` : 'p:text') : null, textValue: text ? (textKey ? getPath(o, textKey) : (ov.text ?? text.text)) : '',
+      moved: !!(ov.dx || ov.dy),
+    };
+    const featureFields = (def.partFields?.(o, part) || []).filter((f) => !(textKey && f.key === textKey));
+    return this._header(o, part)
+      + `<div class="pp-body">`
+      + (has.textBind ? this._textFirst(has.textBind, has.textValue) : '')
+      + (prims.length ? this._styleSections(get, b, has) : '<div class="pp-help pp-tip">This part has nothing drawn yet – use the options below.</div>')
+      + this.section('Features', this.fieldsHTML(featureFields, o))
+      + '</div>';
+  }
+
+  _emptyHTML() {
+    return `<div class="pp-head"><div class="pp-crumbs"><b>Properties</b></div></div>
+      <div class="pp-body"><div class="pp-empty">
+        <p><b>Nothing selected.</b></p>
+        <p>Click an object on the canvas (or in the <b>Selection pane</b>) to edit it. Click it again to edit just one part – a side, a label, an angle…</p>
+        <p>Pick a tool from the top bar or the left panel to draw something new.</p>
+        <ul class="pp-tips">
+          <li>Labels accept LaTeX maths in dollars, e.g. <code>$x^2$</code> – or use the <b>⌨ maths keyboard</b>.</li>
+          <li>Drag a label to move it. Drag the blue handles to reshape.</li>
+          <li>Clicking an existing point while drawing attaches the new object to it.</li>
+          <li>Esc cancels · Enter finishes a polygon · Ctrl+Z undo · Ctrl+D duplicate · Delete removes.</li>
+        </ul></div></div>`;
+  }
+
+  _diagramHTML() {
+    const s = this.store.settings;
+    const pal = this.palette();
+    const sizes = [[0, 'None'], [0.5, '½'], [1 / 3, '⅓'], [0.25, '¼'], [0.1, '0.1']];
+    const themes = PALETTE_THEMES.map((t, i) => `<button class="pp-theme" data-act="theme" data-i="${i}" style="--bg:${t.background}">
+        <span class="th-strip">${t.palette.slice(0, 8).map((c) => `<i style="background:${c}"></i>`).join('')}</span><span class="th-name">${esc(t.name)}</span></button>`).join('');
+    return `<div class="pp-body">
+      ${this.section('Canvas',
+    this.toggle('s:snap', s.snap, 'Snap to grid (hold Shift to move freely)')
+        + this.toggle('s:showGrid', s.showGrid, 'Show dot grid')
+        + this.row('Sub-dots (snap to these as well as whole units)', this.seg('s:subGrid', s.subGrid || 0, sizes, 'num'))
+        + this.row('Angle snapping (pie charts, rotation of circle points)', this.seg('s:angleSnap', s.angleSnap ?? 10, [[5, '5°'], [10, '10°'], [15, '15°'], [20, '20°'], [30, '30°']], 'num'))
+        + this.row('Background colour', this.swatches('s:background', s.background)))}
+      ${this.section('Palette themes',
+    `<div class="pp-themes">${themes}</div>
+         <label class="pp-toggle"><input type="checkbox" class="theme-recolour" checked><span></span>Also recolour the current diagram</label>`)}
+      ${this.section('Colours for new objects',
+    this.row('Line colour', this.swatches('s:defaultLine', s.defaultLine))
+        + this.row('Fill colour', this.swatches('s:defaultFill', s.defaultFill))
+        + this.row('Text colour', this.swatches('s:defaultText', s.defaultText)))}
+      ${this.section('Palette',
+    `<div class="pp-palette">${pal.map((c, i) => `<div class="pal-item" style="--c:${c}" title="${c}"><button data-act="pal-remove" data-i="${i}" title="Remove">×</button></div>`).join('')}
+          <label class="pal-add" title="Add a colour"><input type="color" data-act-input="pal-add" value="#888888">+</label></div>
+         <div class="pp-btnrow"><button class="pp-btn" data-act="pal-upload">Upload palette</button><button class="pp-btn" data-act="pal-download">Download</button><button class="pp-btn" data-act="pal-reset">Reset</button></div>
+         <div class="pp-help">Upload a .json, .txt or .css file containing hex colours such as #1c64f2 – as many colours as you like.</div>
+         <input type="file" class="pal-file" accept=".json,.txt,.css,.gpl,text/plain,application/json" hidden>`)}
+      </div>`;
+  }
+
+  // -------------------------------------------------------------------- applying changes
+  apply(bind, value, { structural = false, key = null } = {}) {
+    const [scope, path] = [bind.slice(0, 1), bind.slice(2)];
+    if (scope === 's') { this.store.setSetting(path, value); return; }
+    const o = this.store.selectedObject;
+    if (!o) return;
+    const n = structuredClone(o);
+    if (scope === 'o') {
+      setPath(n, path, value);
+      // a whole-object style change applies to every part
+      if (!this.store.part && OBJ_TO_PS[path] && n.ps) for (const p of Object.values(n.ps)) delete p[OBJ_TO_PS[path]];
+      if (path === 'fill' && (n.fillOpacity ?? 0) === 0 && value !== undefined) n.fillOpacity = 0.4;
+    } else if (scope === 'p') {
+      const part = this.store.part;
+      n.ps = n.ps || {};
+      const ov = { ...(n.ps[part] || {}) };
+      if (value === undefined) delete ov[path]; else ov[path] = value;
+      if (path === 'fill' && value !== undefined && !((ov.fillOpacity ?? this._partFillOpacity(o, part)) > 0)) ov.fillOpacity = 0.4;
+      n.ps[part] = ov;
+    }
+    this._structural = structural;
+    this.store.replace(n, { key: key ?? `${o.id}:${bind}`, source: 'props' });
+  }
+  _partFillOpacity(o, part) { return this._prims(o).find((p) => p.part === part && p.fill)?.fillOpacity ?? 0; }
+
+  _onInput(e, committed) {
+    const el = e.target;
+    if (el.dataset.actInput === 'pal-add') { if (committed) this._palette([...this.palette(), el.value]); return; }
+    if (el.classList.contains('pal-file')) { if (committed) this._uploadPalette(el.files[0]); return; }
+    if (el.dataset.multi) {
+      if (!committed) return;
+      const vals = [...this.host.querySelectorAll(`[data-multi="${el.dataset.multi}"]:checked`)].map((c) => c.value);
+      this.apply(el.dataset.multi, vals, { structural: true });
+      return;
+    }
+    const bind = el.dataset.b;
+    if (!bind) return;
+    const isText = el.type === 'text' || el.tagName === 'TEXTAREA' || el.type === 'number';
+    if (el.type === 'range') {
+      el.nextElementSibling.textContent = FMT[el.dataset.fmt || 'plain'](parseFloat(el.value));
+      this.apply(bind, parseFloat(el.value), { structural: committed });
+      return;
+    }
+    if (isText) {
+      let v = el.value;
+      if (el.dataset.t === 'num') {
+        if (v === '' && el.closest('.pp-table')) v = null;
+        else { if (v === '' || isNaN(parseFloat(v))) return; v = parseFloat(v); }
+      }
+      if (!committed) this.apply(bind, v);
+      return;
+    }
+    if (!committed) return;
+    if (el.type === 'checkbox') { this.apply(bind, el.checked, { structural: true }); return; }
+    if (el.type === 'color') { this.apply(bind, el.value, { structural: true }); return; }
+    if (el.tagName === 'SELECT') { this.apply(bind, el.dataset.t === 'num' ? Number(el.value) : el.value, { structural: true }); }
+  }
+
+  _onClick(e) {
+    const sw = e.target.closest('button[data-b]');
+    if (sw) {
+      e.preventDefault();
+      const bind = sw.dataset.b;
+      if (sw.dataset.step) {
+        const cur = Number(sw.parentElement.querySelector('span').textContent) || 0;
+        const v = Math.max(+sw.dataset.min, Math.min(+sw.dataset.max, cur + +sw.dataset.step));
+        this.apply(bind, v, { structural: true, key: `${bind}:${Date.now()}` });
+        return;
+      }
+      let v = sw.dataset.v;
+      if (sw.dataset.t === 'num') v = Number(v);
+      if (v === 'none' && sw.classList.contains('sw') && /fill$/.test(bind)) {
+        // "no fill" for a shape's fill = fill opacity 0
+        this.apply(bind.replace(/fill$/, 'fillOpacity'), 0, { structural: true });
+        return;
+      }
+      this.apply(bind, v, { structural: true, key: `${bind}:${Date.now()}` });
+      return;
+    }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    const o = this.store.selectedObject;
+    if (act === 'select') { this.store.select(b.dataset.id); return; }
+    if (act === 'pal-remove') { const p = [...this.palette()]; p.splice(+b.dataset.i, 1); this._palette(p); return; }
+    if (act === 'pal-upload') { this.host.querySelector('.pal-file').click(); return; }
+    if (act === 'pal-reset') { this._palette([...DEFAULT_PALETTE]); return; }
+    if (act === 'theme') {
+      const recolour = this.host.querySelector('.theme-recolour')?.checked ?? true;
+      this.store.applyTheme(PALETTE_THEMES[+b.dataset.i], recolour);
+      this.editor.toast(`Theme: ${PALETTE_THEMES[+b.dataset.i].name}`);
+      return;
+    }
+    if (act === 'kb') { const el = this.host.querySelector(`[data-b="${b.dataset.for}"]`); this.editor.keyboard.show(el); return; }
+    if (act === 'pal-download') { this.editor.download('palette.json', JSON.stringify({ name: 'My palette', colours: this.palette() }, null, 2), 'application/json'); return; }
+    if (!o) return;
+    const part = this.store.part;
+    if (act === 'whole') this.store.select(o.id, null);
+    else if (act === 'part') this.store.select(o.id, b.dataset.part);
+    else if (act === 'delete') this.store.remove(o.id);
+    else if (act === 'duplicate') this.editor.duplicate();
+    else if (act === 'up') this.store.move(o.id, 1);
+    else if (act === 'down') this.store.move(o.id, -1);
+    else if (act === 'hidepart') { this.apply('p:hide', true, { structural: true }); this.store.select(o.id, null); }
+    else if (act === 'showpart') { const n = structuredClone(o); delete n.ps[b.dataset.part].hide; this.store.replace(n, { source: 'props' }); this.build(); }
+    else if (act === 'resetpart') { const n = structuredClone(o); if (n.ps) delete n.ps[part]; this._structural = true; this.store.replace(n, { source: 'props' }); }
+    else if (act === 'resetpos') { const n = structuredClone(o); delete n.ps[part].dx; delete n.ps[part].dy; this._structural = true; this.store.replace(n, { source: 'props' }); }
+    else if (act === 'field') {
+      const f = this.actions[+b.dataset.i];
+      if (f.run) { f.run(o, this.editor); if (f.focus) this.focus(f.focus); return; }
+      const n = structuredClone(o); (f.action || f)(n); this._structural = true; this.store.replace(n, { source: 'props' });
+    } else if (act === 'trow-add' || act === 'trow-rm' || act === 'tcol-add' || act === 'tcolrm') {
+      const f = this.actions[+b.dataset.i];
+      const n = structuredClone(o);
+      const rows = getPath(n, f.key);
+      if (act === 'trow-add') rows.push(f.newRow(n));
+      if (act === 'trow-rm') rows.splice(+b.dataset.r, 1);
+      if (act === 'tcol-add') f.addCol(n);
+      if (act === 'tcolrm') f.removeCol(n, +b.dataset.c);
+      this._structural = true;
+      this.store.replace(n, { source: 'props' });
+    } else if (act === 'xf') this.editor.transformSelected(b.dataset.k, b.dataset.k === 'rotby' ? parseFloat(this.host.querySelector('.xf-angle')?.value) || 0 : 0);
+  }
+
+  _palette(list) { this.store.setSetting('palette', list); }
+  async _uploadPalette(file) {
+    if (!file) return;
+    const text = await file.text();
+    const found = [...text.matchAll(/#?\b([0-9a-fA-F]{6})\b/g)].map((m) => `#${m[1].toLowerCase()}`);
+    const uniq = [...new Set(found)];
+    if (!uniq.length) { this.editor.toast('No hex colours (like #1c64f2) found in that file'); return; }
+    this._palette(uniq);
+    this.editor.toast(`Palette loaded: ${uniq.length} colours`);
+  }
+
+  /** Focus a field of the selected object (e.g. the expression of a new function). */
+  focus(key) {
+    requestAnimationFrame(() => {
+      const el = this.host.querySelector(`[data-b="o:${key}"]`);
+      if (el) { el.focus(); el.select?.(); }
+    });
+  }
+}
+
+/** The global "Options" panel (canvas, palette, default colours) shown from the top bar. */
+export class OptionsPanel extends PropertiesPanel {
+  build() { const sc = this.host.scrollTop; this.actions = []; this.host.innerHTML = this._diagramHTML(); this.host.scrollTop = sc; }
+  _onStore(reason) { if (reason === 'settings') this.build(); }
+}
