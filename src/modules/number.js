@@ -1,19 +1,19 @@
 // NUMBER & PROBABILITY MODULE: number lines with inequalities, Venn diagrams (2 or 3 sets, shading),
 // probability tree diagrams (with blanks for pupils to fill in).
-import { registerType, registerModule, TYPES } from '../core/registry.js';
+import { registerType, MODULES, TYPES } from '../core/registry.js';
 import { parseList, fmtNum, sub, norm, perp, mul, add } from '../core/geom.js';
-import { strokeFields, textFields, posFields, strokeDefaults, textDefaults, S, T, labelOffset } from './common.js';
+import { strokeFields, textFields, posFields, strokeDefaults, textDefaults, S, T, labelOffset, axisEndFields, axisArrow } from './common.js';
 
 const at = (a) => a?.at ?? [0, 0];
 const numLabel = (v) => (v < 0 ? `$${fmtNum(v, 4)}$` : fmtNum(v, 4));
 
 // ------------------------------------------------------------------ NUMBER LINE
-const CIRCLE = [['open', '○ <'], ['closed', '● ≤']];
+const CIRCLE = [['open', '○ open'], ['closed', '● closed']];
 const val = (v) => (v === '' || v == null || !isFinite(+v) ? null : +v);
 function nlMigrate(o) {
   if (!o.ineqs) {
     o.ineqs = (o.left !== '' && o.left != null) || (o.right !== '' && o.right != null)
-      ? [{ left: o.left ?? '', leftType: o.leftType || 'open', right: o.right ?? '', rightType: o.rightType || 'closed', height: o.ineqHeight ?? 0.45, colour: o.ineqColour || '#c0392b' }]
+      ? [{ left: o.left ?? '', leftType: o.leftType || 'open', right: o.right ?? '', rightType: o.rightType || 'closed', height: o.ineqHeight ?? 0.45, colour: o.ineqColour || '#e02424' }]
       : [];
   }
   delete o.left; delete o.right; delete o.leftType; delete o.rightType; delete o.ineqHeight; delete o.ineqColour;
@@ -21,25 +21,29 @@ function nlMigrate(o) {
 registerType({
   type: 'numberline', label: 'Number line',
   defaults: (a) => ({
-    x: at(a)[0] - 4, y: at(a)[1], length: 8, min: -5, max: 5, step: 1, labelEvery: 1, minorDiv: 1, arrows: true, ineqs: [],
+    x: Math.round(at(a)[0]) - 5, y: Math.round(at(a)[1]), length: 10, min: -5, max: 5, step: 1, labelEvery: 1, minorDiv: 1, arrows: true, ineqs: [],
     ...strokeDefaults, ...textDefaults, fontSize: 'small',
   }),
   migrate: nlMigrate,
   fields: [
     {
       type: 'table', key: 'ineqs', label: 'Inequalities (leave a value blank for an arrow to infinity)', addLabel: '+ Add inequality', min: 0,
-      newRow: (x) => ({ left: String(x.min + (x.max - x.min) * 0.3), leftType: 'open', right: '', rightType: 'closed', height: 0.45 + 0.35 * x.ineqs.length, colour: '#c0392b' }),
-      columns: [{ key: 'left', label: 'From', type: 'text' }, { key: 'leftType', label: '', type: 'select', options: CIRCLE }, { key: 'right', label: 'To', type: 'text' }, { key: 'rightType', label: '', type: 'select', options: CIRCLE }, { key: 'colour', label: 'Colour', type: 'colour' }],
+      newRow: (x) => ({ left: String(x.min + (x.max - x.min) * 0.3), leftType: 'open', right: '', rightType: 'closed', height: 0.45 + 0.35 * x.ineqs.length, colour: '#e02424' }),
+      columns: [{ key: 'left', label: 'From', type: 'text' }, { key: 'leftType', label: 'Circle', type: 'select', options: CIRCLE }, { key: 'right', label: 'To', type: 'text' }, { key: 'rightType', label: 'Circle', type: 'select', options: CIRCLE }, { key: 'drop', label: 'Line down', type: 'check', title: 'Draw a line down from each circle to the number line', invertNull: true }, { key: 'colour', label: 'Colour', type: 'colour' }],
     },
     { type: 'row', label: 'Scale', fields: [{ key: 'min', label: 'Min', type: 'number' }, { key: 'max', label: 'Max', type: 'number' }, { key: 'step', label: 'Step', type: 'number', min: 0 }] },
     { key: 'labelEvery', label: 'Number every n ticks (0 = none)', type: 'stepper', min: 0, max: 10 },
     { key: 'minorDiv', label: 'Minor ticks per step', type: 'stepper', min: 1, max: 10 },
-    { key: 'arrows', label: 'Arrow heads', type: 'toggle' },
+    ...axisEndFields('axisStart', 'axisEnd', 'arrow', 'arrow'),
   ],
-  frame(o) { const u = o.length / ((o.max - o.min) || 1); return { u, X: (v) => o.x + (v - o.min) * u, V: (x) => o.min + (x - o.x) / u, ext: o.arrows ? 0.4 : 0 }; },
+  frame(o) {
+    const u = o.length / ((o.max - o.min) || 1), fb = o.arrows === false ? 'none' : 'arrow';
+    const s0 = o.axisStart ?? fb, s1 = o.axisEnd ?? fb;
+    return { u, X: (v) => o.x + (v - o.min) * u, V: (x) => o.min + (x - o.x) / u, ext0: s0 === 'arrow' ? 0.4 : 0, ext: s1 === 'arrow' ? 0.4 : 0, arrow: axisArrow(s0, s1) };
+  },
   render(o) {
-    const out = [], t = T(o), st = S(o), { X, ext } = this.frame(o);
-    out.push({ k: 'path', pts: [[o.x - ext, o.y], [o.x + o.length + ext, o.y]], ...st, arrow: o.arrows ? 'both' : 'none', arrowable: true, part: 'line' });
+    const out = [], t = T(o), st = S(o), { X, ext, ext0, arrow } = this.frame(o);
+    out.push({ k: 'path', pts: [[o.x - ext0, o.y], [o.x + o.length + ext, o.y]], ...st, arrow, arrowable: true, part: 'line' });
     const nT = Math.round((o.max - o.min) / o.step);
     if (o.step > 0 && nT <= 200) {
       for (let i = 0; i <= nT * o.minorDiv; i++) {
@@ -51,11 +55,12 @@ registerType({
     o.ineqs.forEach((q, n) => {
       const L = val(q.left), R = val(q.right);
       if (L == null && R == null) return;
-      const h = o.y + (q.height ?? 0.45), ic = { color: q.colour || '#c0392b', lw: 1.2, part: `ineq${n}` };
-      const xL = L != null ? X(L) : o.x - ext, xR = R != null ? X(R) : o.x + o.length + ext, r = 0.09;
+      const h = o.y + (q.height ?? 0.45), ic = { color: q.colour || '#e02424', lw: 1.2, part: `ineq${n}` };
+      const xL = L != null ? X(L) : o.x - ext0, xR = R != null ? X(R) : o.x + o.length + ext, r = 0.09;
       out.push({ k: 'path', pts: [[L != null ? xL + r : xL, h], [R != null ? xR - r : xR, h]], ...ic, arrow: L == null ? 'start' : R == null ? 'end' : 'none' });
-      if (L != null) { out.push({ k: 'path', pts: [[xL, o.y], [xL, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xL, h], r: 2.6, color: ic.color, open: q.leftType === 'open', part: ic.part }); }
-      if (R != null) { out.push({ k: 'path', pts: [[xR, o.y], [xR, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xR, h], r: 2.6, color: ic.color, open: q.rightType === 'open', part: ic.part }); }
+      const drop = q.drop !== false;
+      if (L != null) { if (drop) out.push({ k: 'path', pts: [[xL, o.y], [xL, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xL, h], r: 2.6, color: ic.color, open: q.leftType === 'open', part: ic.part }); }
+      if (R != null) { if (drop) out.push({ k: 'path', pts: [[xR, o.y], [xR, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xR, h], r: 2.6, color: ic.color, open: q.rightType === 'open', part: ic.part }); }
     });
     return out;
   },
@@ -70,7 +75,7 @@ registerType({
     o.ineqs.forEach((q, n) => {
       const h = o.y + (q.height ?? 0.45);
       const height = (p, m) => Math.max(0.25, m?.shift ? Math.round((p[1] - o.y) * 100) / 100 : Math.round((p[1] - o.y) * 20) / 20);
-      [['left', o.x - F.ext], ['right', o.x + o.length + F.ext]].forEach(([side, xInf]) => {
+      [['left', o.x - F.ext0], ['right', o.x + o.length + F.ext]].forEach(([side, xInf]) => {
         const v = val(q[side]);
         hs.push({ p: [v != null ? F.X(v) : xInf, h], free: true, data: true, set: (o2, p, m) => { o2.ineqs[n].height = height(p, m); if (v != null) o2.ineqs[n][side] = String(+fit(F.V(p[0]), m).toFixed(6)); } });
       });
@@ -97,7 +102,7 @@ registerType({
   type: 'venn', label: 'Venn diagram',
   defaults: (a) => ({
     x: at(a)[0], y: at(a)[1], r: 1.6, sets: a?.sets ?? 2, nameA: 'A', nameB: 'B', nameC: 'C', universe: 'ξ', showBox: true,
-    vA: '', vB: '', vC: '', vAB: '', vAC: '', vBC: '', vABC: '', vout: '', shade: [], shadeColour: '#9ecae1', ...strokeDefaults, ...textDefaults,
+    vA: '', vB: '', vC: '', vAB: '', vAC: '', vBC: '', vABC: '', vout: '', fills: {}, shadeColour: '#9ecae1', ...strokeDefaults, ...textDefaults,
   }),
   fields: (o) => [
     ...posFields('x', 'y', 'Centre'),
@@ -108,20 +113,22 @@ registerType({
     { key: 'universe', label: 'Universal set label', type: 'text' },
     { type: 'heading', label: 'Region contents (numbers, elements or blank)' },
     ...(o.sets === 3 ? REGIONS3 : REGIONS2).map(([k, l]) => ({ key: `v${k}`, label: l, type: 'text' })),
-    { type: 'heading', label: 'Shading' },
-    { key: 'shade', label: 'Shade regions', type: 'multicheck', options: o.sets === 3 ? REGIONS3 : REGIONS2 },
-    { key: 'shadeColour', label: 'Shade colour', type: 'color' },
+    { type: 'heading', label: 'Fill regions' },
+    { type: 'button', icon: '🪣', label: 'Paint bucket', note: 'Click a region to fill it, click again to clear', run: (x, ed) => ed.togglePaint(x.id, x.shadeColour), toggleOn: (x, ed) => ed.paint?.id === x.id },
+    { key: 'shadeColour', label: 'Colour', type: 'color', none: false },
+    { key: 'shadeOpacity', label: 'Opacity', type: 'slider', min: 0.05, max: 1, step: 0.05, fallback: 1 },
+    { type: 'button', label: 'Clear all fills', action: (x) => { x.fills = {}; } },
     ...strokeFields(), ...textFields(),
   ],
   render(o) {
     const out = [], { circles, box } = vennGeometry(o), t = T(o), st = S(o);
     const names = o.sets === 3 ? ['A', 'B', 'C'] : ['A', 'B'];
-    // shading: region = inside the named sets, outside the others
-    for (const reg of o.shade || []) {
+    // filled regions: region = inside the named sets, outside the others (each with its own colour)
+    for (const [reg, colour] of Object.entries(o.fills || {})) {
       const incl = reg === 'out' ? [] : reg.split('');
       if (!incl.every((n) => names.includes(n))) continue;
       const excl = names.filter((n) => !incl.includes(n));
-      out.push({ k: 'region', box, incl: incl.map((n) => ({ c: circles[n], r: o.r })), excl: excl.map((n) => ({ c: circles[n], r: o.r })), fill: o.shadeColour, fillOpacity: 1, part: 'shading' });
+      out.push({ k: 'region', box, incl: incl.map((n) => ({ c: circles[n], r: o.r })), excl: excl.map((n) => ({ c: circles[n], r: o.r })), fill: colour, fillOpacity: o.shadeOpacity ?? 1, part: 'shading' });
     }
     if (o.showBox) {
       out.push({ k: 'path', pts: [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], closed: true, ...st, part: 'box' });
@@ -148,6 +155,15 @@ registerType({
     return out;
   },
   handles: (o) => [{ p: [vennGeometry(o).circles.B[0] + o.r, o.y], set: (o2, [x]) => { o2.r = Math.max(0.3, (x - o2.x) / (o2.sets === 3 ? 1.54 : 1.6)); } }],
+  // old diagrams: a list of shaded regions in one colour → a colour for each region
+  migrate(o) { if (!o.fills || (o.shade?.length && !Object.keys(o.fills).length)) { o.fills = Object.fromEntries((o.shade || []).map((r) => [r, o.shadeColour || '#9ecae1'])); } delete o.shade; },
+  /** Which region a point is in: 'A', 'AB', 'ABC', 'out' … (null outside the box) */
+  regionAt(o, [x, y]) {
+    const { circles, box } = vennGeometry(o);
+    if (o.showBox && (x < box[0] || x > box[2] || y < box[1] || y > box[3])) return null;
+    const inside = Object.keys(circles).filter((n) => Math.hypot(x - circles[n][0], y - circles[n][1]) <= o.r);
+    return inside.length ? inside.join('') : 'out';
+  },
 });
 
 // ------------------------------------------------------------------ TREE DIAGRAM
@@ -254,12 +270,21 @@ registerType({
   },
 });
 
-registerModule({
-  id: 'number', name: 'Number & Probability', icon: '🎲',
+const NUMBER = ({
   tools: [
     {
       label: 'Number line', icon: '↔', steps: ['place', 'place'], hint: ['Click the left end of the number line', 'Click the right end'],
-      make: ([a, b], api) => { const L = Math.abs(b.w[0] - a.w[0]); return L >= 1 ? api.create('numberline', { x: Math.min(a.w[0], b.w[0]), y: a.w[1], length: L }) : null; },
+      make: ([a, b], api) => {
+        // 1 unit = 1 cm: the line gets one whole number per centimetre, with 0 in the middle
+        const L = Math.round(Math.abs(b.w[0] - a.w[0]));
+        if (L < 2) return null;
+        const min = -Math.floor(L / 2);
+        return api.create('numberline', { x: Math.round(Math.min(a.w[0], b.w[0])), y: Math.round(a.w[1]), length: L, min, max: min + L });
+      },
+    },
+    {
+      label: 'Inequality', icon: '⟜', steps: ['place'], hint: ['Click where 0 on the number line should go'],
+      make: ([a], api) => api.create('numberline', { x: Math.round(a.w[0]) - 5, y: Math.round(a.w[1]), ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#e02424' }] }),
     },
     {
       label: 'Venn diagram (2 sets)', icon: '⚭', steps: ['place', 'place'], hint: ['Click one corner of the universal set box', 'Click the opposite corner'],
@@ -272,9 +297,9 @@ registerModule({
     { label: 'Tree diagram', icon: '⋔', steps: ['place'], hint: ['Click where the tree starts'], make: ([a], api) => api.create('tree', { x: a.w[0], y: a.w[1] }) },
   ],
   templates: [
-    { name: 'Inequality −2 < x ≤ 3', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#c0392b' }] } }] },
-    { name: 'Inequality x ≥ 1', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '1', leftType: 'closed', right: '', rightType: 'closed', height: 0.45, colour: '#c0392b' }] } }] },
-    { name: 'Two inequalities', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-3', leftType: 'closed', right: '2', rightType: 'open', height: 0.45, colour: '#c0392b' }, { left: '0', leftType: 'open', right: '', rightType: 'closed', height: 0.85, colour: '#1c64f2' }] } }] },
+    { name: 'Inequality −2 < x ≤ 3', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#e02424' }] } }] },
+    { name: 'Inequality x ≥ 1', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '1', leftType: 'closed', right: '', rightType: 'closed', height: 0.45, colour: '#e02424' }] } }] },
+    { name: 'Two inequalities', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-3', leftType: 'closed', right: '2', rightType: 'open', height: 0.45, colour: '#e02424' }, { left: '0', leftType: 'open', right: '', rightType: 'closed', height: 0.85, colour: '#1c64f2' }] } }] },
     { name: 'Blank number line', build: () => [{ type: 'numberline', props: {} }] },
     { name: 'Decimal number line', build: () => [{ type: 'numberline', props: { min: 0, max: 1, step: 0.1, labelEvery: 1, length: 10 } }] },
     { name: 'Venn diagram (2 sets)', build: () => [{ type: 'venn', props: { vA: '12', vB: '9', vAB: '5', vout: '4' } }] },
@@ -285,6 +310,22 @@ registerModule({
     { name: 'Tree diagram (3 coins)', build: () => [{ type: 'tree', props: { stages: 3, outcomes1: 'H, T', outcomes2: 'H, T', outcomes3: 'H, T', probs1: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs2: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs3: '$\\frac{1}{2}$, $\\frac{1}{2}$', branch: 2.2, spread: 1.2, showResults: true } }] },
   ],
 });
+
+// number lines and inequalities live in Basic; Venn diagrams and tree diagrams in Charts
+{
+  const basic = MODULES.find((m) => m.id === 'basic'), charts = MODULES.find((m) => m.id === 'charts');
+  const isNL = (label) => /number line|inequalit/i.test(label);
+  for (const t of NUMBER.tools) (isNL(t.label) ? basic : charts).tools.push({ ...t, group: isNL(t.label) ? 'Number lines' : 'Probability & sets' });
+  for (const t of NUMBER.templates) (isNL(t.name) ? basic : charts).templates.push(t);
+}
+
+// new number lines: one step = whole centimetres, so the ticks sit on the canvas dots
+TYPES.numberline.unitSize = (o) => {
+  const n = Math.max(1, Math.round((o.max - o.min) / o.step));
+  let u = 1; while (n * u < 6 && u < 8) u *= 2;
+  o.length = +(((o.max - o.min) / o.step) * u).toFixed(4); o.x = Math.round(o.x); o.y = Math.round(o.y);
+};
+for (const t of ['venn', 'tree']) TYPES[t].unitSize = (o) => { o.x = Math.round(o.x); o.y = Math.round(o.y); };
 
 // ------------------------------------------------------------------ parts
 Object.assign(TYPES.numberline, {

@@ -5,7 +5,7 @@ import { tryCompile } from '../core/mathexpr.js';
 import { graphFrame } from '../core/scene.js';
 import { fmtNum, parsePairs, catmullRom, parseList, sub, norm, add, mul, dist } from '../core/geom.js';
 import {
-  strokeFields, fillFields, textFields, posFields, strokeDefaults, fillDefaults, textDefaults, S, F, T, labelPrim, LABEL_POS, labelOffset, STYLE_DEFAULTS,
+  strokeFields, fillFields, textFields, posFields, strokeDefaults, fillDefaults, textDefaults, S, F, T, labelPrim, LABEL_POS, labelOffset, STYLE_DEFAULTS, fitUnits, AXIS_ENDS, axisArrow,
   slot, slotHandle, shiftSlot, mapSlot,
 } from './common.js';
 import { lineEnds, END_STYLES } from './shapes.js';
@@ -36,8 +36,13 @@ function ticks(min, max, step) {
 }
 
 // ------------------------------------------------------------------ AXES
+/** "1 cm on the page = … units" for one axis (worked out from the size; typing a value resizes that axis). */
+const AX_SCALE = (ax) => ({
+  key: `${ax}Scale`, label: `${ax} units`, type: 'number', step: 'any',
+  value: (o) => { const k = ax === 'x' && o.xPi ? Math.PI : 1; const v = ((ax === 'x' ? o.xmax - o.xmin : o.ymax - o.ymin) * k) / (ax === 'x' ? o.width : o.height); return +v.toFixed(4); },
+});
 registerType({
-  type: 'axes', label: 'Axes',
+  type: 'axes', label: 'Axes', dataFirst: true, optionsTitle: 'Axes',
   defaults: (a) => ({
     x: at(a)[0] - 4, y: at(a)[1] - 4, width: 8, height: 8,
     xmin: -5, xmax: 5, ymin: -5, ymax: 5, xstep: 1, ystep: 1, xLabelEvery: 1, yLabelEvery: 1,
@@ -46,31 +51,63 @@ registerType({
     gridColor: STYLE_DEFAULTS.grid, color: STYLE_DEFAULTS.line, lw: 0.8, fontSize: 'small', textColor: STYLE_DEFAULTS.text,
   }),
   fields: [
+    { type: 'heading', label: 'Ranges' },
+    { type: 'row', label: 'x-axis', fields: [{ key: 'xmin', label: 'Min', type: 'number' }, { key: 'xmax', label: 'Max', type: 'number' }, { key: 'xstep', label: 'Step', type: 'number', min: 0 }] },
+    { type: 'row', label: 'y-axis', fields: [{ key: 'ymin', label: 'Min', type: 'number' }, { key: 'ymax', label: 'Max', type: 'number' }, { key: 'ystep', label: 'Step', type: 'number', min: 0 }] },
+    { type: 'row', label: 'Scale: 1 cm on the page =', fields: [AX_SCALE('x'), AX_SCALE('y')] },
+    { key: 'keepScale', label: 'Keep the scale when a range changes (the axes grow or shrink)', type: 'toggle', fallback: true },
+    { type: 'row', label: 'Axis labels', fields: [{ key: 'xLabel', label: 'x', type: 'text' }, { key: 'yLabel', label: 'y', type: 'text' }] },
+    { type: 'row', label: 'Number every n ticks', fields: [{ key: 'xLabelEvery', label: 'x', type: 'number', min: 1, step: 1 }, { key: 'yLabelEvery', label: 'y', type: 'number', min: 1, step: 1 }] },
+    { key: 'xPi', label: 'x-axis in multiples of π (min/max/step in π)', type: 'checkbox' },
+    { key: 'xDeg', label: 'Show ° on x-axis numbers', type: 'checkbox' },
+    { type: 'heading', label: 'Position and size' },
     ...posFields('x', 'y', 'Bottom-left corner (cm)'),
     { type: 'row', label: 'Size (cm)', fields: [{ key: 'width', label: 'Width', type: 'number', step: 0.5, min: 1 }, { key: 'height', label: 'Height', type: 'number', step: 0.5, min: 1 }] },
-    { type: 'heading', label: 'x-axis' },
-    { type: 'row', fields: [{ key: 'xmin', label: 'Min', type: 'number' }, { key: 'xmax', label: 'Max', type: 'number' }, { key: 'xstep', label: 'Step', type: 'number', min: 0 }] },
-    { key: 'xLabelEvery', label: 'Number every n ticks', type: 'number', min: 1, step: 1 },
-    { key: 'xPi', label: 'Use multiples of π (min/max/step in π)', type: 'checkbox' },
-    { key: 'xDeg', label: 'Show ° on numbers', type: 'checkbox' },
-    { key: 'xLabel', label: 'Label', type: 'text' },
-    { type: 'heading', label: 'y-axis' },
-    { type: 'row', fields: [{ key: 'ymin', label: 'Min', type: 'number' }, { key: 'ymax', label: 'Max', type: 'number' }, { key: 'ystep', label: 'Step', type: 'number', min: 0 }] },
-    { key: 'yLabelEvery', label: 'Number every n ticks', type: 'number', min: 1, step: 1 },
-    { key: 'yLabel', label: 'Label', type: 'text' },
     { type: 'heading', label: 'Appearance' },
     { key: 'grid', label: 'Grid', type: 'select', options: [['none', 'None'], ['major', 'Major lines'], ['minor', 'Major + minor (graph paper)']] },
     { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, show: (o) => o.grid === 'minor' },
     { key: 'gridColor', label: 'Grid colour', type: 'color' },
     { key: 'axisPos', label: 'Axes cross at', type: 'select', options: [['zero', 'Origin (0, 0)'], ['edge', 'Bottom-left (boxed)']] },
     { key: 'showNumbers', label: 'Show numbers', type: 'checkbox' },
-    { key: 'arrows', label: 'Arrow heads', type: 'checkbox' },
+    { type: 'row', label: 'Axis ends', fields: [{ key: 'axisStart', label: 'Start', type: 'select', options: AXIS_ENDS, fallback: 'none' }, { key: 'axisEnd', label: 'End', type: 'select', options: AXIS_ENDS, fallback: 'arrow' }] },
     { key: 'originLabel', label: 'Origin label', type: 'text' },
     { key: 'snapStep', label: 'Snap objects to (units)', type: 'number', step: 0.1, min: 0 },
     { key: 'color', label: 'Axis colour', type: 'color' },
     { key: 'lw', label: 'Axis thickness (pt)', type: 'number', step: 0.1 },
     ...textFields(),
   ],
+  // new axes: one step = whole centimetres, origin on a dot, roughly centred where it was placed
+  unitSize(o) {
+    const cx = o.x + o.width / 2, cy = o.y + o.height / 2;
+    fitUnits(o, { min: o.xmin, max: o.xmax, step: o.xstep }, { min: o.ymin, max: o.ymax, step: o.ystep });
+    o.x = Math.round(cx - o.width / 2); o.y = Math.round(cy - o.height / 2);
+    // put the origin (or the first tick) exactly on a dot
+    const ux = o.width / (o.xmax - o.xmin), uy = o.height / (o.ymax - o.ymin);
+    const ox = o.x - o.xmin * ux, oy = o.y - o.ymin * uy;
+    o.x = +(o.x + Math.round(ox) - ox).toFixed(4); o.y = +(o.y + Math.round(oy) - oy).toFixed(4);
+  },
+  // typing a new range keeps the size of one unit (and keeps the origin where it was), so the axes stay on the dot grid
+  onSet(n, path, old) {
+    // scale typed in: 1 cm on the page = s units on that axis (the origin stays where it is)
+    if (path === 'xScale' || path === 'yScale') {
+      const sc = +n[path]; delete n[path];
+      if (!(sc > 0)) return;
+      const X = path === 'xScale', k = X && n.xPi ? Math.PI : 1;
+      const [mn, mx, len, pos] = X ? ['xmin', 'xmax', 'width', 'x'] : ['ymin', 'ymax', 'height', 'y'];
+      const zero = old[pos] - old[mn] * k * (old[len] / ((old[mx] - old[mn]) * k || 1)); // where 0 is on the page
+      n[len] = +(((n[mx] - n[mn]) * k) / sc).toFixed(4);
+      n[pos] = +(zero + (n[mn] * k) / sc).toFixed(4);
+      return;
+    }
+    if (n.keepScale === false || !/^[xy](min|max)$/.test(path)) return;
+    const ax = path[0], k = n.xPi ? Math.PI : 1;
+    const [mn, mx, len, pos] = ax === 'x' ? ['xmin', 'xmax', 'width', 'x'] : ['ymin', 'ymax', 'height', 'y'];
+    let s0 = old[len] / (((old[mx] - old[mn]) * (ax === 'x' ? k : 1)) || 1);
+    if (!(s0 > 0) || !isFinite(s0)) s0 = 1;
+    if (!(n[mx] > n[mn])) return;
+    n[len] = +((n[mx] - n[mn]) * (ax === 'x' ? k : 1) * s0).toFixed(4);
+    n[pos] = +(old[pos] + (n[mn] - old[mn]) * (ax === 'x' ? k : 1) * s0).toFixed(4);
+  },
   render(o, ctx) {
     const G = ctx.frameOf(o), out = [];
     const kx = G.k, t = T(o);
@@ -89,11 +126,13 @@ registerType({
     const ax0 = !edge && G.Y0 <= 0 && G.Y1 >= 0 ? 0 : G.Y0; // y value where x-axis sits
     const ay0 = !edge && G.X0 <= 0 && G.X1 >= 0 ? 0 : G.X0; // x value where y-axis sits
     const st = { color: o.color, lw: o.lw };
-    const ext = o.arrows ? 0.35 : 0;
-    const xa = [G.toW(G.X0, ax0), G.toW(G.X1, ax0)]; xa[1] = [xa[1][0] + ext, xa[1][1]];
-    const ya = [G.toW(ay0, G.Y0), G.toW(ay0, G.Y1)]; ya[1] = [ya[1][0], ya[1][1] + ext];
-    out.push({ k: 'path', pts: xa, ...st, arrow: o.arrows ? 'end' : 'none', arrowable: true, part: 'xaxis' });
-    out.push({ k: 'path', pts: ya, ...st, arrow: o.arrows ? 'end' : 'none', arrowable: true, part: 'yaxis' });
+    // axis ends: an arrow runs a little past the last value; "none" stops exactly at it
+    const endA = o.axisEnd ?? (o.arrows === false ? 'none' : 'arrow'), startA = o.axisStart ?? 'none';
+    const ext = endA === 'arrow' ? 0.35 : 0, ext0 = startA === 'arrow' ? 0.35 : 0;
+    const xa = [G.toW(G.X0, ax0), G.toW(G.X1, ax0)]; xa[1] = [xa[1][0] + ext, xa[1][1]]; xa[0] = [xa[0][0] - ext0, xa[0][1]];
+    const ya = [G.toW(ay0, G.Y0), G.toW(ay0, G.Y1)]; ya[1] = [ya[1][0], ya[1][1] + ext]; ya[0] = [ya[0][0], ya[0][1] - ext0];
+    out.push({ k: 'path', pts: xa, ...st, arrow: axisArrow(startA, endA), arrowable: true, part: 'xaxis' });
+    out.push({ k: 'path', pts: ya, ...st, arrow: axisArrow(startA, endA), arrowable: true, part: 'yaxis' });
     const tk = 0.08;
     const crossesAtOrigin = ax0 === 0 && ay0 === 0;
     xt.forEach((v, i) => {
@@ -188,7 +227,7 @@ registerType({
   type: 'function', label: 'Function graph', space: 'graph',
   defaults: (a) => childDefaults(a, {
     expr: a?.expr ?? 'x^2 - 2x - 3', from: '', to: '', degrees: !!a?.degrees, samples: 400,
-    label: a?.label ?? '', labelX: '', labelPos: 'right', ...strokeDefaults, color: '#1f5fbf', lw: 1.2, ...textDefaults,
+    label: a?.label ?? '', labelX: '', labelPos: 'right', ...strokeDefaults, color: '#e02424', lw: 1.2, ...textDefaults,
   }),
   fields: [
     axesField,
@@ -197,7 +236,6 @@ registerType({
     { type: 'row', label: 'Domain (blank = whole axis)', fields: [{ key: 'from', label: 'From', type: 'text' }, { key: 'to', label: 'To', type: 'text' }] },
     { key: 'label', label: 'Label (e.g. $y = x^2$)', type: 'text' },
     { key: 'labelX', label: 'Label at x = (blank = end)', type: 'text' },
-    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
     ...strokeFields('Curve'), ...textFields(),
   ],
   render(o, ctx) {
@@ -228,7 +266,6 @@ registerType({
     axesField, ...posFields('x', 'y', 'Coordinates'),
     { key: 'label', label: 'Label', type: 'text' },
     { key: 'coordLabel', label: 'Add coordinates to label', type: 'checkbox' },
-    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
     { key: 'dropLines', label: 'Dashed lines to axes', type: 'checkbox' },
     { key: 'style', label: 'Marker', type: 'select', options: [['dot', 'Dot'], ['open', 'Open circle'], ['cross', 'Cross']] },
     { key: 'size', label: 'Marker size (pt)', type: 'number', step: 0.5 },
@@ -249,7 +286,7 @@ registerType({
     } else out.push({ k: 'dot', p, r: o.size, color: o.color, open: o.style === 'open', part: 'point' });
     out.push({ k: 'hit', p, r: 0.12, part: 'point' });
     const text = o.coordLabel ? `${o.label ? `${o.label} ` : ''}(${fmtNum(o.x)}, ${fmtNum(o.y)})` : o.label;
-    const l = labelPrim(p, text, o.labelPos, T(o)); if (l) out.push(l);
+    const l = labelPrim(p, text, o.labelPos, T(o)); if (l) out.unshift(l); // under the point, so a label box never hides it
     return out;
   },
   handles: (o) => [{ p: [o.x, o.y], set: (o2, [x, y]) => { o2.x = x; o2.y = y; } }],
@@ -363,6 +400,7 @@ registerType({
     ...strokeDefaults, ...textDefaults, fontSize: 'small',
   }),
   fields: [
+    { key: 'startStyle', label: 'Start', type: 'segmented', options: END_STYLES, fallback: 'none' },
     { key: 'endStyle', label: 'End', type: 'segmented', options: END_STYLES },
     { type: 'row', label: 'Scale', fields: [{ key: 'start', label: 'Start value', type: 'number' }, { key: 'step', label: 'Value per tick', type: 'number', min: 0 }, { key: 'spacing', label: 'Tick gap (cm)', type: 'number', step: 0.1, min: 0.1 }] },
     { key: 'subTicks', label: 'Sub-ticks between numbers', type: 'stepper', min: 0, max: 10 },
@@ -389,8 +427,10 @@ registerType({
   partSlots: (o, part) => (part === 'line' ? ['p1', 'p2'] : null),
   render(o, ctx) {
     const { a, b, L, d, n } = this.geo(o, ctx), out = [], st = S(o), t = T(o);
-    const ends = lineEnds(a, b, 'none', o.endStyle, o.color, o.lw);
-    out.push({ k: 'path', pts: [a, b], ...st, arrow: ends.arrow, arrowable: true, part: 'line' }, ...ends.prims);
+    // a start arrow runs a little back past 0
+    const a0 = o.startStyle === 'arrow' ? sub(a, mul(norm(sub(b, a)), 0.4)) : a;
+    const ends = lineEnds(a0, b, o.startStyle || 'none', o.endStyle, o.color, o.lw);
+    out.push({ k: 'path', pts: [a0, b], ...st, arrow: ends.arrow, arrowable: true, part: 'line' }, ...ends.prims);
     const room = o.endStyle === 'arrow' ? 0.3 : 0;
     const sp = Math.max(0.05, o.spacing), sub = Math.max(0, Math.round(o.subTicks || 0));
     for (let k = 0; k * sp <= L - room + 1e-9 && k < 400; k++) {
@@ -423,7 +463,7 @@ registerType({
   type: 'curve', label: 'Function (no axes)',
   defaults: (a) => ({
     o: slot(at(a)[0], at(a)[1]), expr: a?.expr ?? 'x^2', degrees: false, from: -2, to: 2, ymin: -5, ymax: 5, xscale: 1, yscale: 1,
-    label: '', labelPos: 'right', showOrigin: false, ...strokeDefaults, color: '#1f5fbf', lw: 1.2, ...textDefaults,
+    label: '', labelPos: 'right', showOrigin: false, ...strokeDefaults, color: '#e02424', lw: 1.2, ...textDefaults,
   }),
   fields: [
     { key: 'expr', label: 'y =', type: 'text', help: 'e.g. 2x+1, x^2-4, sin(x), e^x, 1/x' },
@@ -431,7 +471,6 @@ registerType({
     { type: 'row', label: 'x from … to', fields: [{ key: 'from', label: 'From', type: 'number' }, { key: 'to', label: 'To', type: 'number' }] },
     { type: 'row', label: 'Cut off y outside', fields: [{ key: 'ymin', label: 'Min y', type: 'number' }, { key: 'ymax', label: 'Max y', type: 'number' }] },
     { type: 'row', label: 'Scale (cm per unit)', fields: [{ key: 'xscale', label: 'x', type: 'number', step: 0.1 }, { key: 'yscale', label: 'y', type: 'number', step: 0.1 }] },
-    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
     { key: 'showOrigin', label: 'Show the origin point', type: 'toggle' },
   ],
   frame(o, ctx) { const c = ctx.pt(o.o); return { c, toW: (x, y) => [c[0] + x * o.xscale, c[1] + y * o.yscale] }; },
@@ -460,7 +499,10 @@ registerType({
     const fy = (x) => { const f = tryCompile(o.expr, { degrees: o.degrees }); const y = f ? f(x) : 0; return isFinite(y) ? Math.max(o.ymin, Math.min(o.ymax, y)) : 0; };
     return [slotHandle(o, 'o', ctx),
       { p: toW(o.from, fy(o.from)), set: (o2, p) => { o2.from = Math.min(o2.to - 0.1, Math.round(((p[0] - ctx.pt(o2.o)[0]) / o2.xscale) * 10) / 10); } },
-      { p: toW(o.to, fy(o.to)), set: (o2, p) => { o2.to = Math.max(o2.from + 0.1, Math.round(((p[0] - ctx.pt(o2.o)[0]) / o2.xscale) * 10) / 10); } }];
+      { p: toW(o.to, fy(o.to)), set: (o2, p) => { o2.to = Math.max(o2.from + 0.1, Math.round(((p[0] - ctx.pt(o2.o)[0]) / o2.xscale) * 10) / 10); } },
+      // top and bottom cut-off: drag up or down to change the y range
+      { p: toW((+o.from + +o.to) / 2, o.ymax), set: (o2, p) => { o2.ymax = Math.max(+o2.ymin + 0.1, Math.round(((p[1] - ctx.pt(o2.o)[1]) / o2.yscale) * 10) / 10); } },
+      { p: toW((+o.from + +o.to) / 2, o.ymin), set: (o2, p) => { o2.ymin = Math.min(+o2.ymax - 0.1, Math.round(((p[1] - ctx.pt(o2.o)[1]) / o2.yscale) * 10) / 10); } }];
   },
   translate: (o, dx, dy) => shiftSlot(o.o, dx, dy),
 });
@@ -485,7 +527,7 @@ registerType({
   type: 'tangent', label: 'Tangent',
   defaults: (a) => ({
     fnId: a?.fnId ?? null, pointId: a?.pointId ?? null, x: a?.x ?? 1, kind: a?.kind ?? 'tangent', extent: 'full', length: 4,
-    showPoint: true, showEq: false, label: '', labelPos: 'above right', ...strokeDefaults, color: '#c0392b', lw: 1, ...textDefaults,
+    showPoint: true, showEq: false, label: '', labelPos: 'above right', ...strokeDefaults, color: '#1c64f2', lw: 1, ...textDefaults,
   }),
   fields: (o) => [
     { key: 'kind', label: 'Line', type: 'segmented', options: [['tangent', 'Tangent'], ['normal', 'Normal']] },
@@ -494,7 +536,6 @@ registerType({
     { key: 'length', label: 'Short line length (cm)', type: 'slider', min: 0.5, max: 12, step: 0.5, show: (x) => x.extent === 'segment' },
     { key: 'showPoint', label: 'Dot where it touches', type: 'toggle' },
     { key: 'showEq', label: 'Label with its equation', type: 'toggle' },
-    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
   ],
   translate: null,
   isBroken: (o, ctx) => { const fn = ctx.byId.get(o.fnId); return !fn || (o.pointId && !ctx.byId.get(o.pointId)); },
@@ -550,6 +591,99 @@ registerType({
   },
 });
 
+// ------------------------------------------------------------------ PARALLEL / PERPENDICULAR LINE (graphs)
+// A full straight line through a chosen point, parallel or perpendicular to a graph line
+// (a straight-line graph, a tangent, or the gradient of any curve where you clicked it).
+function gparGeo(o, ctx) {
+  const src = ctx.byId.get(o.fnId);
+  const F = src && src.id !== o.id && TYPES[src.type]?.curveFrame?.(src, ctx);
+  if (!F) return null;
+  const x0 = +o.x, y0 = F.f(x0);
+  if (!isFinite(y0)) return null;
+  const h = 1e-5 * (1 + Math.abs(x0));
+  const m = (F.f(x0 + h) - F.f(x0 - h)) / (2 * h);
+  const slope = o.kind === 'perpendicular' ? (Math.abs(m) < 1e-12 ? Infinity : -1 / m) : m;
+  return { F, slope, px: +o.px, py: +o.py };
+}
+const lineEq = (px, py, slope) => {
+  if (!isFinite(slope)) return `$x = ${r2(px)}$`;
+  const c = r2(py - slope * px), m = r2(slope);
+  const mx = m === 0 ? '' : m === 1 ? 'x' : m === -1 ? '-x' : `${m}x`;
+  return `$y = ${mx}${c === 0 ? (mx ? '' : '0') : `${mx ? (c > 0 ? ' + ' : ' - ') : (c < 0 ? '-' : '')}${Math.abs(c)}`}$`;
+};
+registerType({
+  type: 'gparline', label: 'Parallel line (graph)',
+  defaults: (a) => ({
+    fnId: a?.fnId ?? null, x: a?.x ?? 0, px: a?.px ?? 0, py: a?.py ?? 0, kind: a?.kind ?? 'parallel', showPoint: true, showEq: false, label: '', labelPos: 'above right',
+    ...strokeDefaults, color: '#1c64f2', lw: 1, ...textDefaults,
+  }),
+  fields: [
+    { key: 'kind', label: 'Line', type: 'segmented', options: [['parallel', '∥ Parallel'], ['perpendicular', '⊥ Perpendicular']] },
+    { type: 'row', label: 'Passes through', fields: [{ key: 'px', label: 'x', type: 'number', step: 0.5 }, { key: 'py', label: 'y', type: 'number', step: 0.5 }] },
+    { key: 'showPoint', label: 'Dot at that point', type: 'toggle' },
+    { key: 'showEq', label: 'Label with its equation', type: 'toggle' },
+  ],
+  translate: null,
+  isBroken: (o, ctx) => !gparGeo(o, ctx),
+  curveFrame(o, ctx) {
+    const g = gparGeo(o, ctx);
+    if (!g || !isFinite(g.slope)) return null;
+    return { ...g.F, f: (x) => g.py + g.slope * (x - g.px), X0: g.F.AX0, X1: g.F.AX1 };
+  },
+  ends(o, ctx) {
+    const g = gparGeo(o, ctx);
+    if (!g) return null;
+    const { F, slope, px, py } = g, P = F.toW(px, py);
+    if (!isFinite(slope)) return { g, P, pts: [[F.toW(px, F.Y0), F.toW(px, F.Y1)]] };
+    const lines = sampleFunction((x) => py + slope * (x - px), F.AX0, F.AX1, F.Y0, F.Y1, 8);
+    return { g, P, pts: lines.map((l) => [F.toW(...l[0]), F.toW(...l[l.length - 1])]) };
+  },
+  points(o, ctx) { const e = this.ends(o, ctx); return e ? { p: e.P } : {}; },
+  lines(o, ctx) { const e = this.ends(o, ctx); return e?.pts[0] ? { line: e.pts[0] } : {}; },
+  render(o, ctx) {
+    const e = this.ends(o, ctx);
+    if (!e) return [];
+    const out = e.pts.map((pts) => ({ k: 'path', pts, ...S(o), arrowable: true, part: 'line' }));
+    if (o.showPoint) out.push({ k: 'dot', p: e.P, r: 1.8, color: o.color, part: 'point' });
+    out.push({ k: 'hit', p: e.P, r: 0.12, part: 'point' });
+    const text = o.showEq ? lineEq(e.g.px, e.g.py, e.g.slope) : o.label;
+    if (text && e.pts.length) { const end = e.pts[e.pts.length - 1][1]; const l = labelPrim(end, text, o.labelPos, T(o), 0.12, 'label'); if (l) out.push(l); }
+    return out;
+  },
+  partName: (o, p) => ({ line: o.kind === 'perpendicular' ? 'Perpendicular line' : 'Parallel line', point: 'Point it passes through', label: 'Label' }[p] || p),
+  textKey: (o, p) => (p === 'label' && !o.showEq ? 'label' : null),
+  // drag the point the line passes through
+  handles(o, ctx) {
+    const g = gparGeo(o, ctx);
+    if (!g) return [];
+    return [{
+      p: g.F.toW(g.px, g.py), free: true, data: true,
+      set: (o2, p, m) => {
+        const st = m?.shift ? 0.01 : g.F.snap || 0.5, q = g.F.fromW(p[0], p[1]);
+        o2.px = +(Math.round(q[0] / st) * st).toFixed(6); o2.py = +(Math.round(q[1] / st) * st).toFixed(6);
+      },
+    }];
+  },
+});
+// tangents can be picked as graph lines too (for parallel / perpendicular lines and further tangents)
+TYPES.tangent.curveFrame = (o, ctx) => {
+  const g = tangentGeo(o, ctx);
+  if (!g || g.bad || !isFinite(g.slope)) return null;
+  return { ...g.F, f: (x) => g.y0 + g.slope * (x - g.x0), X0: g.F.AX0, X1: g.F.AX1 };
+};
+const gparTool = (kind) => ({
+  label: kind === 'parallel' ? 'Parallel line' : 'Perpendicular line', icon: kind === 'parallel' ? '∥' : '⊥', steps: ['curve', 'pt'],
+  hint: [`Click the graph line to be ${kind} to`, 'Click the point the new line goes through'],
+  make: ([c, p], api) => {
+    const src = c?.fnId && api.ctx.byId.get(c.fnId);
+    const F = src && TYPES[src.type].curveFrame(src, api.ctx);
+    if (!F || !p) return null;
+    const st = F.snap || 0.5, q = F.fromW(p.w[0], p.w[1]);
+    const px = p.snapped ? +q[0].toFixed(4) : +(Math.round(q[0] / st) * st).toFixed(6), py = p.snapped ? +q[1].toFixed(4) : +(Math.round(q[1] / st) * st).toFixed(6);
+    return api.create('gparline', { fnId: c.fnId, x: c.x ?? 0, px, py, kind, parentId: src.axesId ?? src.parentId ?? null });
+  },
+});
+
 // ------------------------------------------------------------------ MODULE
 const AX = (props = {}) => ({ type: 'axes', ref: 'ax', props: { x: -4, y: -4, ...props } });
 const child = (type, props) => ({ type, props: { axesId: '@ax', ...props } });
@@ -590,10 +724,8 @@ registerModule({
       label: 'Normal', icon: '⊾', steps: ['curve'], hint: ['Click on a graph where the normal should meet it (or on a point on the graph)'],
       make: ([c], api) => (c?.fnId ? api.create('tangent', { fnId: c.fnId, pointId: c.pointId ?? null, x: c.x ?? 0, kind: 'normal', parentId: api.ctx.byId.get(c.fnId)?.axesId }) : null),
     },
-    {
-      label: 'Point', icon: '•', steps: ['graph'], hint: ['Click on the axes to place a point'],
-      make: ([a], api) => api.create('gpoint', { axesId: a.axesId, x: a.g[0], y: a.g[1], label: api.nextLetter() }),
-    },
+    gparTool('parallel'),
+    gparTool('perpendicular'),
     {
       label: 'Vertical line x = a', icon: '┆', steps: ['graph'], hint: ['Click on the axes where the line should go'],
       make: ([a], api) => api.create('refline', { axesId: a.axesId, orient: 'vertical', value: a.g[0], label: `$x = ${a.g[0]}$` }),
@@ -622,7 +754,7 @@ registerModule({
     { name: 'Blank axes −5 to 5', build: () => [AX()] },
     { name: 'Quadratic graph', build: () => [AX({ ymin: -5, ymax: 6 }), child('function', { expr: 'x^2-2x-3', label: '$y = x^2 - 2x - 3$', labelX: 4 }), child('gpoint', { x: 1, y: -4, label: 'Turning point', labelPos: 'below right', coordLabel: false })] },
     { name: 'Straight line y = mx + c', build: () => [AX(), child('function', { expr: '2x+1', label: '$y = 2x + 1$', labelX: 1.8, labelPos: 'right' })] },
-    { name: 'Simultaneous equations', build: () => [AX(), child('function', { expr: '2x-1', label: '$y = 2x - 1$', labelX: 2.5 }), child('function', { expr: '5-x', label: '$x + y = 5$', color: '#c0392b', labelX: -2, labelPos: 'above right' }), child('gpoint', { x: 2, y: 3, label: '', dropLines: true })] },
+    { name: 'Simultaneous equations', build: () => [AX(), child('function', { expr: '2x-1', label: '$y = 2x - 1$', labelX: 2.5 }), child('function', { expr: '5-x', label: '$x + y = 5$', color: '#1c64f2', labelX: -2, labelPos: 'above right' }), child('gpoint', { x: 2, y: 3, label: '', dropLines: true })] },
     { name: 'Trig graph (degrees)', build: () => [AX({ x: -5, y: -2, width: 10, height: 4, xmin: 0, xmax: 360, xstep: 90, ymin: -1.5, ymax: 1.5, ystep: 0.5, yLabelEvery: 2, xDeg: true, snapStep: 15 }), child('function', { expr: 'sin(x)', degrees: true, label: '$y = \\sin x$', labelX: 90, labelPos: 'above' })] },
     { name: 'Trig graph (radians)', build: () => [AX({ x: -5, y: -2, width: 10, height: 4, xmin: -2, xmax: 2, xstep: 0.5, ymin: -1.5, ymax: 1.5, ystep: 0.5, yLabelEvery: 2, xPi: true, grid: 'none', snapStep: 0.25 }), child('function', { expr: 'cos(x)', label: '$y = \\cos x$', labelX: 0, labelPos: 'above right' })] },
     { name: 'Area under a curve', build: () => [AX({ xmin: -1, xmax: 5, ymin: -1, ymax: 8, grid: 'none', x: -3, y: -3, width: 7, height: 7 }), child('area', { upper: '-x^2+4x+3', lower: '0', from: 1, to: 3, label: '$R$' }), child('function', { expr: '-x^2+4x+3', label: '$y = 3 + 4x - x^2$', labelX: 4.3, labelPos: 'right' })] },
@@ -630,7 +762,7 @@ registerModule({
     { name: 'Reciprocal graph + asymptotes', build: () => [AX({ grid: 'none' }), child('function', { expr: '1/(x-1)+2', label: '$y = \\frac{1}{x-1} + 2$', labelX: 3, labelPos: 'above right' }), child('refline', { orient: 'vertical', value: 1, label: '$x = 1$' }), child('refline', { orient: 'horizontal', value: 2, label: '$y = 2$' })] },
     { name: 'Exponential graph', build: () => [AX({ xmin: -3, xmax: 3, ymin: -1, ymax: 10, grid: 'none', x: -3, y: -4, width: 6, height: 8 }), child('function', { expr: 'e^x', label: '$y = e^x$', labelX: 2 }), child('gpoint', { x: 0, y: 1, label: '(0, 1)', labelPos: 'left' })] },
     { name: 'Transformations on a grid', build: () => [AX({ xmin: -6, xmax: 6, ymin: -6, ymax: 6, x: -5, y: -5, width: 10, height: 10, snapStep: 1 }), child('gpoly', { points: '1,1; 4,1; 1,3', labels: '', labelText: 'A' }), child('function', { expr: 'x', label: '$y = x$', labelX: 5, labelPos: 'right', dash: 'dashed', color: '#000000', lw: 0.8 })] },
-    { name: 'Distance–time graph', build: () => [AX({ x: -4, y: -3, width: 9, height: 6, xmin: 0, xmax: 60, xstep: 10, ymin: 0, ymax: 30, ystep: 5, grid: 'minor', axisPos: 'edge', xLabel: 'Time (minutes)', yLabel: 'Distance (km)', snapStep: 5, arrows: false }), child('gpoly', { points: '0,0; 20,15; 30,15; 50,25', closed: false, labels: '', fillOpacity: 0 })] },
+    { name: 'Distance–time graph', build: () => [AX({ x: -4, y: -3, width: 9, height: 6, xmin: 0, xmax: 60, xstep: 10, ymin: 0, ymax: 30, ystep: 5, grid: 'minor', axisPos: 'edge', xLabel: 'Time (minutes)', yLabel: 'Distance (km)', snapStep: 5, axisEnd: 'none' }), child('gpoly', { points: '0,0; 20,15; 30,15; 50,25', closed: false, labels: '', fillOpacity: 0 })] },
     { name: 'Inequality region', build: () => [AX({ grid: 'none' }), child('area', { upper: '-x+4', lower: '1', from: 0, to: 3, edges: false, label: '$R$', fillOpacity: 0.35 }), child('function', { expr: '-x+4', label: '$x + y = 4$', labelX: -1, labelPos: 'above right' }), child('refline', { orient: 'horizontal', value: 1, label: '$y = 1$', dash: 'solid' }), child('refline', { orient: 'vertical', value: 0, label: '', dash: 'solid', color: '#000000' })] },
     { name: 'Blank graph paper (1st quadrant)', build: () => [AX({ xmin: 0, xmax: 10, ymin: 0, ymax: 10, grid: 'minor', x: -4, y: -4, width: 8, height: 8 })] },
   ],
@@ -686,8 +818,8 @@ Object.assign(TYPES.axes, {
   partName: (o, p) => ({ grid: 'Grid lines', minorgrid: 'Minor grid lines', xaxis: 'x-axis', yaxis: 'y-axis', xnums: 'x-axis numbers', ynums: 'y-axis numbers', xlabel: 'x-axis label', ylabel: 'y-axis label', origin: 'Origin label', area: 'Axes' }[p] || p),
   textKey: (o, p) => ({ xlabel: 'xLabel', ylabel: 'yLabel', origin: 'originLabel' }[p] ?? null),
   partFields: (o, p) => ({
-    xaxis: [{ type: 'row', label: 'Range', fields: [{ key: 'xmin', label: 'Min', type: 'number' }, { key: 'xmax', label: 'Max', type: 'number' }, { key: 'xstep', label: 'Step', type: 'number' }] }, { key: 'xLabel', label: 'Label', type: 'text' }],
-    yaxis: [{ type: 'row', label: 'Range', fields: [{ key: 'ymin', label: 'Min', type: 'number' }, { key: 'ymax', label: 'Max', type: 'number' }, { key: 'ystep', label: 'Step', type: 'number' }] }, { key: 'yLabel', label: 'Label', type: 'text' }],
+    xaxis: [{ type: 'row', label: 'Range', fields: [{ key: 'xmin', label: 'Min', type: 'number' }, { key: 'xmax', label: 'Max', type: 'number' }, { key: 'xstep', label: 'Step', type: 'number' }] }, { type: 'row', label: 'Scale: 1 cm on the page =', fields: [AX_SCALE('x')] }, { key: 'xLabel', label: 'Label', type: 'text' }],
+    yaxis: [{ type: 'row', label: 'Range', fields: [{ key: 'ymin', label: 'Min', type: 'number' }, { key: 'ymax', label: 'Max', type: 'number' }, { key: 'ystep', label: 'Step', type: 'number' }] }, { type: 'row', label: 'Scale: 1 cm on the page =', fields: [AX_SCALE('y')] }, { key: 'yLabel', label: 'Label', type: 'text' }],
     xnums: [{ key: 'xLabelEvery', label: 'Number every n ticks', type: 'stepper', min: 1, max: 10 }, { key: 'xDeg', label: 'Show °', type: 'toggle' }],
     ynums: [{ key: 'yLabelEvery', label: 'Number every n ticks', type: 'stepper', min: 1, max: 10 }],
     grid: [{ key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Major'], ['minor', 'Graph paper']] }],
@@ -695,7 +827,7 @@ Object.assign(TYPES.axes, {
 });
 const addFn = (axesId) => ({ type: 'button', label: '+ Add a function to these axes', run: (o, ed) => ed.store.add(ed.createObj('function', { axesId, expr: 'x', label: '' })), focus: 'expr' });
 const axFields = TYPES.axes.fields;
-TYPES.axes.fields = (o) => [addFn(o.id), ...axFields];
+TYPES.axes.fields = (o) => [...axFields.slice(0, 4), addFn(o.id), ...axFields.slice(4)];
 const fnFields = TYPES.function.fields;
 TYPES.function.fields = (o) => [...fnFields, addFn(o.axesId)];
 Object.assign(TYPES.function, {
@@ -709,13 +841,13 @@ Object.assign(TYPES.function, {
   },
   partName: (o, p) => ({ curve: 'Curve', label: 'Curve label' }[p] || p),
   textKey: (o, p) => (p === 'label' ? 'label' : null),
-  partFields: (o, p) => (p === 'curve' ? [{ key: 'expr', label: 'y =', type: 'text' }, { key: 'degrees', label: 'Trig in degrees', type: 'toggle' }] : [{ key: 'labelPos', label: 'Position', type: 'select', options: LABEL_POS }]),
+  partFields: (o, p) => (p === 'curve' ? [{ key: 'expr', label: 'y =', type: 'text' }, { key: 'degrees', label: 'Trig in degrees', type: 'toggle' }] : []),
 });
 Object.assign(TYPES.gpoint, {
   points(o, ctx) { const G = ctx.frameOf(o); return G ? { p: G.toW(o.x, o.y) } : {}; },
   partName: (o, p) => ({ point: 'Point', label: 'Label', drop: 'Dashed lines' }[p] || p),
   textKey: (o, p) => (p === 'label' && !o.coordLabel ? 'label' : null),
-  partFields: (o, p) => (p === 'point' ? [{ key: 'style', label: 'Marker', type: 'segmented', options: [['dot', '●'], ['open', '○'], ['cross', '×']] }, { key: 'size', label: 'Size', type: 'slider', min: 0.5, max: 5, step: 0.25 }, { key: 'dropLines', label: 'Dashed lines to axes', type: 'toggle' }] : p === 'label' ? [{ key: 'coordLabel', label: 'Show coordinates', type: 'toggle' }, { key: 'labelPos', label: 'Position', type: 'select', options: LABEL_POS }] : []),
+  partFields: (o, p) => (p === 'point' ? [{ key: 'style', label: 'Marker', type: 'segmented', options: [['dot', '●'], ['open', '○'], ['cross', '×']] }, { key: 'size', label: 'Size', type: 'slider', min: 0.5, max: 5, step: 0.25 }, { key: 'dropLines', label: 'Dashed lines to axes', type: 'toggle' }] : p === 'label' ? [{ key: 'coordLabel', label: 'Show coordinates', type: 'toggle' }] : []),
 });
 Object.assign(TYPES.refline, {
   partName: (o, p) => ({ line: 'Line', label: 'Label' }[p] || p),

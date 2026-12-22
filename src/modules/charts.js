@@ -2,7 +2,7 @@
 // pie charts, box plots, scatter graphs (with line of best fit), line graphs / cumulative frequency / frequency polygons.
 import { registerType, registerModule, TYPES } from '../core/registry.js';
 import { niceAxis, niceStep, parseNums, parseList, parsePairs, fmtNum, catmullRom, polar, dirDeg } from '../core/geom.js';
-import { textFields, strokeDefaults, textDefaults, T, labelOffset, PALETTE, posFields, fontCm, STYLE_DEFAULTS, angleMarker } from './common.js';
+import { textFields, strokeDefaults, textDefaults, T, labelOffset, PALETTE, posFields, fontCm, STYLE_DEFAULTS, angleMarker, fitUnits, cmPerStep, axisEndFields, axisArrow } from './common.js';
 import { polar as polarPt, angDeg, sub as vsub, norm360, norm } from '../core/geom.js';
 import { labelWidthEm } from '../core/text.js';
 
@@ -26,6 +26,7 @@ const axisFields = (prefix = '') => [
   { key: 'yLabel', label: 'y-axis title', type: 'text' },
   { key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Lines'], ['minor', 'Graph paper']] },
   { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.grid === 'minor' },
+  ...axisEndFields(),
 ];
 const sizeFields = () => [
   ...posFields('x', 'y', 'Bottom-left corner'),
@@ -58,7 +59,10 @@ function cartesian(o, xr, yr, out, { xTicks = true } = {}) {
   }
   const st = { color: o.axisColour ?? '#000000', lw: 0.8 };
   out.unshift({ k: 'hit', pts: [[o.x, o.y], [o.x + W, o.y], [o.x + W, o.y + H], [o.x, o.y + H]], closed: true, area: true, part: 'area' });
-  out.push({ k: 'path', pts: [[o.x, o.y + H], [o.x, o.y], [o.x + W, o.y]], ...st, part: 'axes' });
+  // axis ends: an arrow runs a little past the end of the scale, "none" stops exactly at it
+  const e1 = o.axisEnd === 'arrow' ? 0.35 : 0, e0 = o.axisStart === 'arrow' ? 0.35 : 0, arr = axisArrow(o.axisStart, o.axisEnd);
+  out.push({ k: 'path', pts: [[o.x - e0, o.y], [o.x + W + e1, o.y]], ...st, arrow: arr, arrowable: true, part: 'axes' });
+  out.push({ k: 'path', pts: [[o.x, o.y - e0], [o.x, o.y + H + e1]], ...st, arrow: arr, arrowable: true, part: 'axes' });
   let maxW = 0;
   ticksOf(yr).forEach((v) => {
     const p = [o.x, toW(0, v)[1]];
@@ -159,7 +163,7 @@ registerType({
   fields: (o) => [
     {
       type: 'table', key: 'rows', label: 'Data', addLabel: '+ Add category', newRow: (x) => ({ label: `Category ${x.rows.length + 1}`, values: x.series.map(() => 0), hide: false }),
-      columns: [{ key: 'label', label: 'Category', type: 'text' }, ...o.series.map((_, s) => ({ key: `values.${s}`, label: `Series ${s + 1}`, head: `series.${s}`, type: 'number' })), { key: 'hide', label: 'Blank', type: 'check', title: 'Leave this bar for pupils to draw' }],
+      columns: [{ key: 'label', label: 'Category', type: 'text' }, ...o.series.map((_, s) => ({ key: `values.${s}`, label: `Series ${s + 1}`, head: `series.${s}`, type: 'number' })), ...(o.series.length === 1 ? [{ key: 'colour', label: 'Colour', type: 'colour' }] : []), { key: 'hide', label: 'Blank', type: 'check', title: 'Leave this bar for pupils to draw' }],
       addCol: (x) => { x.series.push(`Series ${x.series.length + 1}`); x.rows.forEach((r) => r.values.push(0)); },
       removeCol: (x, s) => { if (x.series.length > 1) { x.series.splice(s, 1); x.rows.forEach((r) => r.values.splice(s, 1)); } },
       addColLabel: '+ Add series', min: 1,
@@ -177,7 +181,9 @@ registerType({
     cartesian(o, null, F.yr, out);
     F.bars.forEach((b) => {
       if (o.rows[b.i].hide) return;
-      const col = o[`colour${b.s + 1}`] || PALETTE[b.s % PALETTE.length];
+      // a category's own colour (single series), otherwise the series colour
+      const own = o.series.length === 1 ? o.rows[b.i].colour : null;
+      const col = own || o[`colour${b.s + 1}`] || PALETTE[b.s % PALETTE.length];
       out.push({ k: 'path', pts: [[b.bx0, b.Y0], [b.bx1, b.Y0], [b.bx1, b.Y1], [b.bx0, b.Y1]], closed: true, color: o.outline, lw: 0.6, fill: col, fillOpacity: 1, part: `bar${b.s}-${b.i}` });
     });
     o.rows.forEach((r, i) => { if (r.label) out.push({ k: 'text', p: [o.x + F.slot * (i + 0.5), o.y - 0.12], text: r.label, anchor: 'north', ...t, part: `cat${i}` }); });
@@ -231,7 +237,7 @@ registerType({
     {
       type: 'table', key: 'classes', label: 'Classes', addLabel: '+ Add class', min: 1,
       newRow: (x) => { const last = x.classes[x.classes.length - 1]; const w = last ? last.hi - last.lo : 10; return { lo: last ? last.hi : 0, hi: (last ? last.hi : 0) + w, f: 0, hide: false }; },
-      columns: [{ key: 'lo', label: 'From', type: 'number' }, { key: 'hi', label: 'To', type: 'number' }, { key: 'f', label: o.inputMode === 'density' ? 'Freq. density' : 'Frequency', type: 'number' }, { key: 'hide', label: 'Blank', type: 'check' }],
+      columns: [{ key: 'lo', label: 'From', type: 'number' }, { key: 'hi', label: 'To', type: 'number' }, { key: 'f', label: o.inputMode === 'density' ? 'Freq. density' : 'Frequency', type: 'number' }, { key: 'colour', label: 'Colour', type: 'colour' }, { key: 'hide', label: 'Blank', type: 'check' }],
     },
     { key: 'inputMode', label: 'The numbers entered are', type: 'segmented', options: [['frequency', 'Frequencies'], ['density', 'Frequency densities']] },
     { key: 'showFD', label: 'Write the frequency on each bar', type: 'toggle' },
@@ -245,7 +251,7 @@ registerType({
       const d = F.fd(c);
       if (!isFinite(d) || c.hide) return;
       const p0 = F.toW(c.lo, 0), p1 = F.toW(c.hi, Math.min(d, F.yr.max));
-      out.push({ k: 'path', pts: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]]], closed: true, color: o.barOutline ?? '#000000', lw: 0.8, fill: o.fill, fillOpacity: 1, part: `bar${i}` });
+      out.push({ k: 'path', pts: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]]], closed: true, color: o.barOutline ?? '#000000', lw: 0.8, fill: c.colour || o.fill, fillOpacity: 1, part: `bar${i}` });
       if (o.showFD) out.push({ k: 'text', p: [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2], text: fmtNum(o.inputMode === 'density' ? d * (c.hi - c.lo) : c.f), ...T(o), part: `freq${i}` });
     });
     return out;
@@ -376,10 +382,11 @@ registerType({
     {
       type: 'table', key: 'boxes', label: 'Box plots', addLabel: '+ Add box plot', min: 1,
       newRow: (x) => ({ ...(x.boxes[x.boxes.length - 1] || { min: 1, q1: 3, med: 5, q3: 7, max: 9 }), name: `Box plot ${x.boxes.length + 1}` }),
-      columns: [{ key: 'name', label: 'Name', type: 'text' }, { key: 'min', label: 'Lowest', type: 'number' }, { key: 'q1', label: 'LQ', type: 'number' }, { key: 'med', label: 'Median', type: 'number' }, { key: 'q3', label: 'UQ', type: 'number' }, { key: 'max', label: 'Highest', type: 'number' }],
+      columns: [{ key: 'name', label: 'Name', type: 'text' }, { key: 'min', label: 'Lowest', type: 'number' }, { key: 'q1', label: 'LQ', type: 'number' }, { key: 'med', label: 'Median', type: 'number' }, { key: 'q3', label: 'UQ', type: 'number' }, { key: 'max', label: 'Highest', type: 'number' }, { key: 'fill', label: 'Colour', type: 'colour' }],
     },
     { type: 'row', label: 'Scale', fields: [{ key: 'axisMin', label: 'Min', type: 'number' }, { key: 'axisMax', label: 'Max', type: 'number' }, { key: 'axisStep', label: 'Step', type: 'number', min: 0 }] },
     { key: 'axisLabel', label: 'Scale title', type: 'text' },
+    ...axisEndFields(),
     { key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Lines'], ['minor', 'Graph paper']] },
     { key: 'minorDiv', label: 'Minor lines: divisions per step', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.grid === 'minor' },
     { type: 'row', label: 'Box size (cm)', fields: [{ key: 'boxHeight', label: 'Height', type: 'number', step: 0.1 }, { key: 'gap', label: 'Gap', type: 'number', step: 0.1 }] },
@@ -392,7 +399,8 @@ registerType({
       ticksOf(xr).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.5, part: 'grid' }));
     }
     const axc = o.axisColour ?? '#000000';
-    out.push({ k: 'path', pts: [[o.x, o.y], [o.x + o.width, o.y]], color: axc, lw: 0.8, part: 'axis' });
+    const e1 = o.axisEnd === 'arrow' ? 0.35 : 0, e0 = o.axisStart === 'arrow' ? 0.35 : 0;
+    out.push({ k: 'path', pts: [[o.x - e0, o.y], [o.x + o.width + e1, o.y]], color: axc, lw: 0.8, arrow: axisArrow(o.axisStart, o.axisEnd), arrowable: true, part: 'axis' });
     ticksOf(xr).forEach((v) => {
       out.push({ k: 'path', pts: [[X(v), o.y], [X(v), o.y - 0.1]], color: axc, lw: 0.6, part: 'axis' });
       out.push({ k: 'text', p: [X(v), o.y - 0.15], text: numLabel(v), anchor: 'north', ...t, part: 'nums' });
@@ -402,7 +410,7 @@ registerType({
       const [mn, q1, md, q3, mx] = BOX_KEYS.map((k) => fin(d[k]));
       if (![mn, q1, md, q3, mx].every((v) => v != null)) return;
       const y = yc(i), h = o.boxHeight / 2, st = { color: o.color, lw: o.lw, part: `box${i}` };
-      out.push({ k: 'path', pts: [[X(q1), y - h], [X(q3), y - h], [X(q3), y + h], [X(q1), y + h]], closed: true, ...st, fill: o.fill, fillOpacity: o.fillOpacity, fillable: true });
+      out.push({ k: 'path', pts: [[X(q1), y - h], [X(q3), y - h], [X(q3), y + h], [X(q1), y + h]], closed: true, ...st, fill: d.fill || o.fill, fillOpacity: d.fill ? (o.fillOpacity > 0 ? o.fillOpacity : 0.7) : o.fillOpacity, fillable: true });
       out.push({ k: 'path', pts: [[X(md), y - h], [X(md), y + h]], ...st });
       out.push({ k: 'path', pts: [[X(mn), y], [X(q1), y]], ...st }, { k: 'path', pts: [[X(q3), y], [X(mx), y]], ...st });
       out.push({ k: 'path', pts: [[X(mn), y - h * 0.6], [X(mn), y + h * 0.6]], ...st }, { k: 'path', pts: [[X(mx), y - h * 0.6], [X(mx), y + h * 0.6]], ...st });
@@ -719,13 +727,18 @@ function frameTool(label, icon, type) {
     label, icon, steps: ['place', 'place'], hint: ['Click (or drag from) the bottom-left corner of the chart', 'Click the top-right corner'],
     make: ([a, b], api) => {
       const w = Math.abs(b.w[0] - a.w[0]), h = Math.abs(b.w[1] - a.w[1]);
-      return w >= 1 && h >= 1 ? api.create(type, { x: Math.min(a.w[0], b.w[0]), y: Math.min(a.w[1], b.w[1]), width: w, height: h }) : null;
+      if (w < 1 || h < 1) return null;
+      const o = api.create(type, { x: Math.min(a.w[0], b.w[0]), y: Math.min(a.w[1], b.w[1]), width: w, height: h });
+      // keep roughly the size you dragged, but make each step a whole number of centimetres (on the dots)
+      const F = { barchart: () => ({ xr: null, yr: barFrame(o).yr }), histogram: () => histFrame(o), scatter: () => xyFrame(o), linegraph: () => xyFrame(o) }[type]?.();
+      if (F) fitUnits(o, F.xr, F.yr, { keep: true });
+      return o;
     },
   };
 }
 
 registerModule({
-  id: 'charts', name: 'Charts & Stats', icon: '📊',
+  id: 'charts', name: 'Charts', icon: '📊',
   tools: [
     frameTool('Bar chart', '▥', 'barchart'),
     frameTool('Histogram', '▙', 'histogram'),
@@ -787,6 +800,13 @@ const titleKeys = (o, p) => {
   return { xtitle: 'xLabel', ytitle: 'yLabel', title: 'axisLabel' }[p] ?? null;
 };
 for (const t of ['barchart', 'histogram', 'piechart', 'boxplot', 'scatter', 'linegraph']) Object.assign(TYPES[t], { partName: chartName, textKey: titleKeys });
+// new charts: one axis step = whole centimetres, so the grid lines sit on the canvas dots
+TYPES.barchart.unitSize = (o) => { o.width = Math.max(2, Math.round(o.rows.length * 2)); fitUnits(o, null, barFrame(o).yr); };
+TYPES.histogram.unitSize = (o) => { const F = histFrame(o); fitUnits(o, F.xr, F.yr); };
+TYPES.scatter.unitSize = (o) => { const F = xyFrame(o); fitUnits(o, F.xr, F.yr); };
+TYPES.linegraph.unitSize = TYPES.scatter.unitSize;
+TYPES.boxplot.unitSize = (o) => { const n = Math.round((o.axisMax - o.axisMin) / o.axisStep); o.width = +(((o.axisMax - o.axisMin) / o.axisStep) * cmPerStep(n)).toFixed(4); o.x = Math.round(o.x); o.y = Math.round(o.y); };
+for (const t of ['piechart', 'freqtree', 'stemleaf']) TYPES[t].unitSize = (o) => { o.x = Math.round(o.x); o.y = Math.round(o.y); };
 
 const FT_PARTS = (o, p) => {
   let m;

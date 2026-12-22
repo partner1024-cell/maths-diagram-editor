@@ -9,9 +9,9 @@ import './modules/number.js';
 import './modules/solids.js';
 import { TYPES, MODULES, createObject, newId, migrateObject } from './core/registry.js';
 import { Store, DEFAULT_PALETTE } from './core/store.js';
-import { makeContext, renderObject, sceneToTikz } from './core/scene.js';
+import { makeContext, renderObject, sceneToTikz, gxfCompose } from './core/scene.js';
 import { primsToSVG, primsBBox } from './core/render-svg.js';
-import { instantiateTemplate } from './core/templates.js';
+import { instantiateTemplate, centreObjects } from './core/templates.js';
 import { setStyleDefaults, rotateAbout, mirrorAbout } from './modules/common.js';
 import { RENDER_OPTS } from './core/render-svg.js';
 import { isDark, PALETTE_THEMES, makeRecolour, recolourObjects } from './core/store.js';
@@ -25,7 +25,7 @@ import { Sidebar } from './ui/sidebar.js';
 const I = ICONS;
 const LAYOUT = `
   <header class="mde-toolbar">
-    <div class="mde-brand" title="Maths Diagram Maker"><span class="logo">∑</span><b>Diagrams</b></div>
+    <div class="mde-brand" title="Maths Diagram Maker"><span class="logo">∑</span></div>
     <div class="tb-group">
       <button data-cmd="new" class="tb" title="New diagram">${I.new}</button>
       <button data-cmd="open" class="tb" title="Open a saved diagram (.json)">${I.open}</button>
@@ -40,8 +40,15 @@ const LAYOUT = `
       <button class="qt" data-qt="Segment" title="Line segment – click two points">${I.line}<span>Line</span></button>
       <button class="qt" data-qt="Angle" title="Angle – click three points or two lines">${I.angle}<span>Angle</span></button>
       <button class="qt" data-qt="Text" title="Text – click where it goes">${I.text}<span>Text</span></button>
-      <button class="qt" data-qt="Squared paper" title="Grid – drag out a rectangle">${I.grid}<span>Grid</span></button>
-      <button class="qt" data-qt="Axis" title="Axis – click where it starts (0), then where the arrow ends">${I.axis}<span>Axis</span></button>
+      <button class="qt" data-qt="Grid" title="Grid – drag out a rectangle">${I.grid}<span>Grid</span></button>
+      <button class="qt" data-qt="Coordinate axes" title="Coordinate axes – drag out a rectangle (or click two corners)">${I.axes}<span>Axes</span></button>
+      <button class="qt" data-qt="Function (no axes)" title="Function without axes – click where its origin goes">${I.fn}<span>Function</span></button>
+    </div>
+    <div class="tb-group mde-xf">
+      <button data-cmd="xf" data-k="ccw" class="tb" title="Rotate 90° anticlockwise">${I.rotCcw}</button>
+      <button data-cmd="xf" data-k="cw" class="tb" title="Rotate 90° clockwise">${I.rotCw}</button>
+      <button data-cmd="xf" data-k="fliph" class="tb" title="Flip left ↔ right">${I.flipH}</button>
+      <button data-cmd="xf" data-k="flipv" class="tb" title="Flip upside down">${I.flipV}</button>
     </div>
     <div class="tb-group">
       <button data-cmd="front" class="tb" title="Bring to front">${I.front}</button>
@@ -68,6 +75,8 @@ const LAYOUT = `
   </header>
   <aside class="mde-sidebar"></aside>
   <main class="mde-stage">
+    <div class="mde-split mde-split-l" title="Drag to resize the left panel"></div>
+    <div class="mde-split mde-split-r" title="Drag to resize the properties panel"></div>
     <div class="mde-canvas-host"></div>
     <div class="mde-layers"></div>
     <div class="mde-options"><div class="mde-options-head"><b>Options</b><button data-cmd="options" title="Close">✕</button></div><div class="mde-options-body"></div></div>
@@ -108,7 +117,8 @@ function migrate(o) {
   return o;
 }
 
-const PREF_KEYS = ['themeName', 'angleSnap', 'palette', 'defaultLine', 'defaultFill', 'defaultText', 'background', 'subGrid', 'showGrid', 'standalone', 'includeBackground'];
+const PREF_KEYS = ['prefsVersion', 'themeName', 'angleSnap', 'palette', 'defaultLine', 'defaultFill', 'defaultText', 'background', 'subGrid', 'showGrid', 'standalone', 'includeBackground', 'font', 'recentColours', 'sideW', 'propsW'];
+const PREFS_VERSION = 2; // bump to reset the saved palette when the default palette changes
 
 export function createDiagramEditor(root, options = {}) {
   root.classList.add('mde-root');
@@ -119,12 +129,19 @@ export function createDiagramEditor(root, options = {}) {
   let changeTimer = null;
 
   // user preferences (palette, default colours ...) persist across diagrams
-  try { Object.assign(store.settings, JSON.parse(localStorage.getItem('mde-prefs') || '{}')); } catch { /* ignore */ }
+  try {
+    const prefs = JSON.parse(localStorage.getItem('mde-prefs') || '{}');
+    if (prefs.prefsVersion !== PREFS_VERSION) for (const k of ['palette', 'themeName', 'defaultLine', 'defaultFill', 'defaultText', 'background']) delete prefs[k];
+    Object.assign(store.settings, prefs, { prefsVersion: PREFS_VERSION });
+  } catch { /* ignore */ }
+  if (!Array.isArray(store.settings.recentColours)) store.settings.recentColours = [];
   if (!Array.isArray(store.settings.palette) || !store.settings.palette.length) store.settings.palette = [...DEFAULT_PALETTE];
   const syncStyleDefaults = () => {
     const dark = isDark(store.settings.background);
     setStyleDefaults({ line: store.settings.defaultLine, fill: store.settings.defaultFill, text: store.settings.defaultText, grid: dark ? '#3a3a3a' : '#c8c8c8' });
     RENDER_OPTS.background = store.settings.background || '#ffffff';
+    RENDER_OPTS.font = store.settings.font === 'sans' ? 'sans' : 'serif';
+    root.classList.toggle('mde-sans', RENDER_OPTS.font === 'sans');
     root.classList.toggle('mde-dark-canvas', dark);
   };
   syncStyleDefaults();
@@ -145,8 +162,20 @@ export function createDiagramEditor(root, options = {}) {
       const fn = makeRecolour(c, { palette: st.palette, line: st.defaultLine, text: st.defaultText, fill: st.defaultFill, background: st.background });
       return recolourObjects(objs, fn);
     },
-    instantiate(tpl, at) { return this.themed(() => instantiateTemplate(tpl, at)); },
-    createObj(type, props = {}, args = {}) { return this.themed(() => [createObject(type, props, args)])[0]; },
+    /** New objects come in at 1 cm per unit (per axis step), lined up with the dot grid. */
+    unitSize(o) { try { TYPES[o.type]?.unitSize?.(o); } catch (e) { console.warn(e); } return o; },
+    instantiate(tpl, at) {
+      return this.themed(() => {
+        const objs = instantiateTemplate(tpl, null).map((o) => (tpl.keepSize ? o : this.unitSize(o)));
+        return at ? centreObjects(objs, at) : objs;
+      });
+    },
+    createObj(type, props = {}, args = {}) {
+      const o = this.themed(() => [createObject(type, props, args)])[0];
+      // tools that set a size from your clicks keep it; one-click tools get the standard 1 unit = 1 cm size
+      if (!['width', 'height', 'length', 'r'].some((k) => k in props)) this.unitSize(o);
+      return o;
+    },
     /** Templates are always added to the diagram (no questions asked), in the middle of the view. */
     applyTemplate(tpl) {
       editor.setTool(null);
@@ -172,17 +201,39 @@ export function createDiagramEditor(root, options = {}) {
       const ids = [id, ...store.descendantsOf(id)];
       for (const o of objects) {
         const def = TYPES[o.type];
-        if (ids.includes(o.id) && def?.transform && def.space !== 'graph') def.transform(o, T);
+        if (!ids.includes(o.id) || !def || def.space === 'graph') continue; // graph objects turn with their axes
+        if (def.transform && !o.gxf) def.transform(o, T);
+        else if (T.g) o.gxf = o.gxf ? gxfCompose(T.g, o.gxf) : T.g;
       }
+    },
+    /** Paint bucket for Venn diagrams: while on, clicking a region of that diagram fills it. */
+    paint: null,
+    togglePaint(id, colour) {
+      editor.paint = editor.paint?.id === id ? null : { id, colour };
+      root.classList.toggle('mde-painting', !!editor.paint);
+      if (editor.paint) editor.toast('Click regions of the Venn diagram to fill them – click again to clear');
+    },
+    /** Can the current selection be rotated / flipped? (not graph objects, not a single part) */
+    canTransform() {
+      const o = store.selectedObject;
+      if (!o || store.part) return false;
+      return TYPES[o.type]?.space !== 'graph'; // a graph object can only turn with its axes
     },
     transformSelected(kind, deg = 0) {
       const o = store.selectedObject;
-      if (!o) return;
+      if (!o || !this.canTransform()) return;
       const ctx = makeContext(store.objects);
       const ids = [o.id, ...store.descendantsOf(o.id)];
       const [x0, y0, x1, y1] = primsBBox(store.objects.filter((x) => ids.includes(x.id)).flatMap((x) => renderObject(x, ctx)));
       const c = [(x0 + x1) / 2, (y0 + y1) / 2];
       const T = { ccw: rotateAbout(c, 90), cw: rotateAbout(c, -90), rotby: rotateAbout(c, deg), fliph: mirrorAbout(c, 90), flipv: mirrorAbout(c, 0) }[kind];
+      // objects without their own rotate/flip get a generic 90° turn or flip about a whole-number point (stays on the dot grid)
+      const lin = { ccw: [0, -1, 1, 0], cw: [0, 1, -1, 0], fliph: [-1, 0, 0, 1], flipv: [1, 0, 0, -1] }[kind];
+      if (lin) {
+        const gc = [Math.round(c[0] * 2) / 2, Math.round(c[1] * 2) / 2];
+        if ((gc[0] + gc[1]) % 1) gc[1] = Math.round(gc[1]);
+        T.g = [...lin, gc[0] - (lin[0] * gc[0] + lin[1] * gc[1]), gc[1] - (lin[2] * gc[0] + lin[3] * gc[1])];
+      }
       const objects = structuredClone(store.objects);
       this.applyTransform(objects, o.id, T);
       store.checkpoint();
@@ -230,9 +281,36 @@ export function createDiagramEditor(root, options = {}) {
   editor.keyboard.hide = () => { kbHide(); editor.onPanelsChange(); };
 
   const syncToggles = () => root.querySelectorAll('[data-set]').forEach((el) => { el.checked = !!store.settings[el.dataset.set]; });
+  // resizable side panels (widths are remembered)
+  const applyWidths = () => {
+    if (store.settings.sideW) root.style.setProperty('--side-w', `${store.settings.sideW}px`);
+    if (store.settings.propsW) root.style.setProperty('--props-w', `${store.settings.propsW}px`);
+  };
+  applyWidths();
+  root.querySelectorAll('.mde-split').forEach((sp) => {
+    sp.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      sp.setPointerCapture(e.pointerId);
+      const left = sp.classList.contains('mde-split-l'), r = root.getBoundingClientRect();
+      sp.classList.add('active');
+      const move = (ev) => {
+        if (left) store.settings.sideW = Math.round(Math.max(170, Math.min(560, ev.clientX - r.left)));
+        else store.settings.propsW = Math.round(Math.max(230, Math.min(640, r.right - ev.clientX)));
+        applyWidths();
+      };
+      const up = () => { sp.classList.remove('active'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); store.setSetting(left ? 'sideW' : 'propsW', store.settings[left ? 'sideW' : 'propsW']); };
+      sp.addEventListener('pointermove', move);
+      sp.addEventListener('pointerup', up);
+    });
+    sp.addEventListener('dblclick', () => { const k = sp.classList.contains('mde-split-l') ? 'sideW' : 'propsW'; root.style.removeProperty(k === 'sideW' ? '--side-w' : '--props-w'); store.setSetting(k, null); });
+  });
+  const syncXf = () => { const ok = editor.canTransform(); root.querySelectorAll('.mde-xf button').forEach((x) => { x.disabled = !ok; }); };
   store.on((reason) => {
+    if (reason === 'settings') syncStyleDefaults();
+    if (editor.paint && store.selected !== editor.paint.id) { editor.paint = null; root.classList.remove('mde-painting'); }
     canvas.render();
     syncToggles();
+    syncXf();
     if (reason === 'settings') {
       syncStyleDefaults();
       try { localStorage.setItem('mde-prefs', JSON.stringify(Object.fromEntries(PREF_KEYS.map((k) => [k, store.settings[k]])))); } catch { /* ignore */ }
@@ -381,6 +459,7 @@ export function createDiagramEditor(root, options = {}) {
       return;
     }
     const b = e.target.closest('[data-cmd]');
+    if (b?.dataset.cmd === 'xf') { editor.transformSelected(b.dataset.k); return; }
     if (b && commands[b.dataset.cmd]) commands[b.dataset.cmd]();
   });
   root.addEventListener('change', (e) => {
@@ -404,6 +483,19 @@ export function createDiagramEditor(root, options = {}) {
     if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); store.redo(); return; }
     if (typing) return;
     if (e.key === 'Enter' && canvas.tool) { canvas.finishPoly(); return; }
+    // H hides the selected object (or the selected part); show it again from the selection pane / parts list
+    // (not when a text box or a label is selected – then H is just the first letter you type)
+    const selO = store.selectedObject;
+    const isTextSel = !!selO && (selO.type === 'text' || (store.part && (TYPES[selO.type]?.textKey?.(selO, store.part)
+      || renderObject(selO, makeContext(store.objects)).some((p) => p.part === store.part && p.k === 'text'))));
+    if (!mod && !e.altKey && e.key.toLowerCase() === 'h' && store.selected && !canvas.tool && !isTextSel) {
+      e.preventDefault();
+      const o = store.selectedObject, n = structuredClone(o);
+      if (store.part) { n.ps = n.ps || {}; n.ps[store.part] = { ...(n.ps[store.part] || {}), hide: true }; store.replace(n); store.select(o.id, null); }
+      else { n.hidden = true; store.replace(n); store.select(null); }
+      editor.toast(n.hidden ? 'Hidden – show it again from the selection pane (eye button)' : 'Part hidden – show it again from the parts list');
+      return;
+    }
     // typing with a labelled object (or label) selected replaces its text
     if (!mod && !e.altKey && e.key.length === 1 && store.selected && !canvas.tool) {
       const box = root.querySelector('.mde-props .pp-textfirst [data-b]');
@@ -452,6 +544,7 @@ export function createDiagramEditor(root, options = {}) {
     }
   }
   syncToggles();
+  syncXf();
   editor.onToolChange();
   editor.onPanelsChange();
   requestAnimationFrame(() => canvas.fit());

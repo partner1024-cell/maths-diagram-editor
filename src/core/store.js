@@ -2,7 +2,7 @@
 import { TYPES } from './registry.js';
 import { makeContext, detachRefs } from './scene.js';
 
-export const DEFAULT_PALETTE = ['#000000', '#808080', '#e02424', '#1c64f2', '#f5c400', '#0e9f6e'];
+export const DEFAULT_PALETTE = ['#000000', '#808080', '#ffffff', '#e02424', '#1c64f2', '#0e9f6e'];
 
 /** Ready-made colour themes: palette + canvas background + default colours for new objects. */
 export const PALETTE_THEMES = [
@@ -73,7 +73,7 @@ export class Store {
     this.part = null; // selected part of the selected object (null = whole object)
     this.settings = {
       snap: true, subGrid: 0, showGrid: true, standalone: true, scale: 1, includeBackground: false,
-      background: '#ffffff', palette: [...DEFAULT_PALETTE], defaultLine: '#000000', defaultFill: '#1c64f2', defaultText: '#000000',
+      background: '#ffffff', palette: [...DEFAULT_PALETTE], defaultLine: '#000000', defaultFill: '#1c64f2', defaultText: '#000000', themeName: 'Classic', font: 'serif', recentColours: [],
     };
     this.undoStack = [];
     this.redoStack = [];

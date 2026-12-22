@@ -105,6 +105,78 @@ for (const m of MODULES) {
   scenes.push({ name: 'new features 3', objs: [ax, fn, tg, nm, sg, pl, pp, an, tx, nl, tr, cu] });
 }
 
+// matrices, italic / bold / sans text, graph parallel & perpendicular lines, number line without drop lines
+{
+  const { RENDER_OPTS } = await import('../src/core/render-svg.js');
+  const ax = createObject('axes', { x: 0, y: 0, width: 10, height: 10 }, {});
+  const fn = createObject('function', { axesId: ax.id, expr: '2x+1', label: '' }, {});
+  const g1 = createObject('gparline', { fnId: fn.id, x: 0, px: 2, py: -1, kind: 'parallel', showEq: true, parentId: ax.id }, {});
+  const g2 = createObject('gparline', { fnId: fn.id, x: 0, px: 0, py: 1, kind: 'perpendicular', showEq: true, parentId: ax.id }, {});
+  const g3 = createObject('gparline', { fnId: g2.id, x: 1, px: 1, py: 3, kind: 'perpendicular', parentId: ax.id }, {});
+  ok(TYPES.gparline.render(g1, makeContext([ax, fn, g1])).some((p) => p.text === '$y = 2x - 5$'), 'parallel line equation');
+  ok(TYPES.gparline.render(g2, makeContext([ax, fn, g2])).some((p) => p.text === '$y = -0.5x + 1$'), 'perpendicular line equation');
+  const m1 = createObject('text', { x: 14, y: 6, text: '$\\mathbf{a} = \\begin{pmatrix} 3 \\\\ -2 \\end{pmatrix}$' }, {});
+  const m2 = createObject('text', { x: 14, y: 3, text: '$\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}$ and $\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}$', bg: '#fff3c4', border: '#000000' }, {});
+  const t1 = createObject('text', { x: 14, y: 0, text: 'Bold italic', bold: true, italic: true, font: 'sans' }, {});
+  const t2 = createObject('text', { x: 14, y: -1, text: 'Serif on purpose', font: 'serif' }, {});
+  const nl = createObject('numberline', { x: 12, y: -4, ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#e02424', drop: false }] }, {});
+  ok(TYPES.numberline.render(nl, makeContext([nl])).filter((p) => p.part === 'ineq0' && p.k === 'path').length === 1, 'number line without drop lines');
+  const objs = [ax, fn, g1, g2, g3, m1, m2, t1, t2, nl];
+  ok(/<path d="M[^"]*Q/.test(primsToSVG(objs.flatMap((o) => renderObject(o, makeContext(objs))))), 'matrix brackets drawn in SVG');
+  scenes.push({ name: 'matrices, fonts, graph parallels', objs });
+  RENDER_OPTS.font = 'sans';
+  const tex = sceneToTikz([t1, t2, m1], { standalone: true });
+  ok(/\\sffamily/.test(tex) && /Serif on purpose/.test(tex), 'global sans font');
+  RENDER_OPTS.font = 'serif';
+}
+
+// generic rotate/flip, solid edge marks, dome hemisphere, Venn fills, matrices with powers, arrow sizes, axis ends
+{
+  const { transformPrims, gxfInverse, gxfApply } = await import('../src/core/scene.js');
+  const cu = createObject('cuboid', { marks: { eAB: { ticks: 2 }, eHG: { arrows: 1 }, eDA: { arrows: 1 } } }, { at: [0, 0] });
+  cu.gxf = [-1, 0, 0, 1, 0, 0]; // flipped left-right
+  ok(renderObject(cu, makeContext([cu])).filter((p) => p.part === 'eAB').length === 3, 'cuboid edge ticks');
+  const hs = createObject('sphere', { x: 8, y: 0, hemi: true, hemiDir: 'up' }, {});
+  const vn = createObject('venn', { x: 0, y: -6, fills: { A: '#e02424', AB: '#0e9f6e', out: '#fff3c4' } }, {});
+  ok(TYPES.venn.regionAt(vn, [vn.x, vn.y]) === 'AB', 'venn region at centre');
+  const vn2 = createObject('venn', { x: 10, y: -6, sets: 3, fills: { ABC: '#1c64f2' } }, {});
+  vn2.gxf = [0, -1, 1, 0, 10 - -6, -6 - 10]; // turned 90° about its centre
+  const bc = createObject('barchart', { x: 14, y: 0, axisEnd: 'arrow', axisStart: 'arrow' }, {});
+  bc.gxf = [0, 1, -1, 0, 14 + 0, 0 - 14];
+  const py = createObject('pyramid', { x: 16, y: -8, marks: { eAE: { ticks: 1 }, eBE: { ticks: 1 } } }, {});
+  const ar = createObject('segment', { p1: { x: 20, y: -8 }, p2: { x: 24, y: -6 }, endStyle: 'arrow', arrowSize: 2 }, {});
+  const m1 = createObject('text', { x: 20, y: 4, text: '$A = \\left| \\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix} \\right.^{2}$ and $\\begin{Vmatrix} x \\end{Vmatrix}^{-1}$' }, {});
+  const nl = createObject('numberline', { x: 18, y: 8, axisStart: 'none', axisEnd: 'arrow' }, {});
+  const objs = [cu, hs, vn, vn2, bc, py, ar, m1, nl];
+  const ctx = makeContext(objs);
+  ok(renderObject(bc, ctx).some((p) => p.arrow === 'both'), 'chart axis arrows at both ends');
+  ok(/Stealth\[scale=2\]/.test(sceneToTikz([ar], {})), 'resized arrow head');
+  const g = [0, -1, 1, 0, 3, 4];
+  ok(gxfApply(gxfInverse(g), gxfApply(g, [2, 5])).every((v, i) => Math.abs(v - [2, 5][i]) < 1e-9), 'transform inverse');
+  ok(transformPrims([{ k: 'arc', c: [0, 0], rx: 2, ry: 1, a0: 0, a1: 90 }], [-1, 0, 0, 1, 0, 0])[0].a1 === 180, 'flipped arc');
+  scenes.push({ name: 'rotate/flip, solids, venn fills, matrices', objs });
+}
+
+// formulae, coloured box plots and bars, measured polygon labels, axes scale, boxed point labels
+{
+  const { TABS } = await import('../src/ui/keyboard.js');
+  const fs = TABS.Formulae.filter((k) => k.ins);
+  ok(fs.length > 50, 'formulae tab has the formulae');
+  const texts = fs.map((k, i) => createObject('text', { x: (i % 3) * 9, y: -Math.floor(i / 3) * 1.6, text: `$${k.ins}$` }, {}));
+  scenes.push({ name: 'keyboard formulae', objs: texts });
+  const bp = createObject('boxplot', { boxes: [{ name: 'A', min: 1, q1: 3, med: 5, q3: 7, max: 9, fill: '#e02424' }, { name: 'B', min: 2, q1: 4, med: 5, q3: 6, max: 8 }] }, { at: [0, 0] });
+  ok(renderObject(bp, makeContext([bp])).some((p) => p.fill === '#e02424'), 'box plot colour');
+  const hex = createObject('polygon', { sideLabels: 'all', angleMode: 'all', showDots: true, dotSize: 3 }, { preset: 'regular', n: 6, at: [12, 0] });
+  const hp = renderObject(hex, makeContext([hex]));
+  ok(hp.filter((p) => p.k === 'text' && / cm$/.test(p.text)).length === 6 && hp.some((p) => p.text === '$120^\\circ$'), 'measured side lengths and angles');
+  const ax = createObject('axes', { x: 0, y: 0, width: 10, height: 10 }, {});
+  const n = { ...ax, yScale: 3 }; TYPES.axes.onSet(n, 'yScale', ax);
+  ok(Math.abs(n.height - 10 / 3) < 1e-3 && !('yScale' in n), 'axis scale 1 cm = 3 units');
+  const pt = createObject('point', { x: 20, y: 0, label: 'P', bg: '#fff3c4', border: '#000000' }, {});
+  ok(renderObject(pt, makeContext([pt]))[0].k === 'text', 'point label drawn under the point');
+  scenes.push({ name: 'colours, measured polygon, boxed point', objs: [bp, hex, pt] });
+}
+
 // night theme: recolour a template and export with background
 {
   const { Store, PALETTE_THEMES } = await import('../src/core/store.js');

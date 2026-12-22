@@ -4,7 +4,7 @@
 //  • Tool mode (GeoGebra-style): click points on the canvas to construct. Clicks snap to the grid and to
 //    existing points – snapping to a point attaches the new object to it.
 import { TYPES } from '../core/registry.js';
-import { makeContext, renderObject } from '../core/scene.js';
+import { makeContext, renderObject, gxfOf, gxfApply, gxfInverse } from '../core/scene.js';
 import { primsToSVG, primsBBox } from '../core/render-svg.js';
 import { nextLetter } from '../modules/shapes.js';
 import { rotateAbout } from '../modules/common.js';
@@ -97,7 +97,7 @@ export class Canvas {
   }
 
   /** Snapping is to whole units, or to the sub-dots if they are switched on. */
-  _snapStep() { return this.store.settings.snap ? (this.store.settings.subGrid || 1) : 0; }
+  _snapStep() { return this.store.settings.snap && !this._shift ? (this.store.settings.subGrid || 1) : 0; }
   _snapVal(v, step) { return step > 0 ? r2(Math.round(v / step) * step) : Math.round(v * 100) / 100; }
 
   /** Find the nearest named point / line of any object (excluding `skipId`). */
@@ -138,17 +138,23 @@ export class Canvas {
   _pickAt(clientX, clientY) {
     const r = this.rect, screen = [clientX - r.left, clientY - r.top];
     const w = this.toWorld(clientX, clientY);
-    const kind = this._kind();
+    let kind = this._kind();
     const step = this._snapStep();
     const freeW = [this._snapVal(w[0], step), this._snapVal(w[1], step)];
     if (kind === 'curve') return this._pickCurve(screen, w);
-    if (kind === 'graph' || kind === 'axes') {
+    if (kind === 'graph' || kind === 'axes' || (kind === 'ptg' && this._axesAt(w))) {
       const A = this._axesAt(w);
       if (!A) return kind === 'axes' ? { kind: 'axes', axesId: null, w: freeW } : { kind: 'none', w };
-      const g = A.F.fromW(w[0], w[1]), st = this.store.settings.snap ? A.ax.snapStep || 0 : 0;
+      if (kind !== 'axes') {
+        // snap to where graphs cross each other or the axes, then onto a graph line
+        const sp = this._graphSnap(A, screen);
+        if (sp) return { kind: 'g', axesId: A.ax.id, g: sp, w: A.F.toW(sp[0], sp[1]), snapped: true };
+      }
+      const g = A.F.fromW(w[0], w[1]), st = this.store.settings.snap && !this._shift ? A.ax.snapStep || 0 : 0; // Shift: place freely
       const gs = [this._snapVal(g[0], st), this._snapVal(g[1], st)];
       return { kind: 'g', axesId: A.ax.id, g: gs, w: A.F.toW(gs[0], gs[1]) };
     }
+    if (kind === 'ptg') kind = 'place';
     if (kind === 'line') {
       const n = this._nearest(screen, { points: false, lines: true });
       return n || { kind: 'none', w };
@@ -160,6 +166,58 @@ export class Canvas {
       return { kind: 'pt', slot: { x: r2(n.w[0]), y: r2(n.w[1]), ref: n.ref }, w: n.w, snapped: true };
     }
     return { kind: 'pt', slot: { x: freeW[0], y: freeW[1] }, w: freeW };
+  }
+
+  /** Paint bucket: a faint fill of the region under the pointer (just that region, e.g. only the overlap). */
+  _paintPreview() {
+    const ph = this.paintHover, paint = this.editor.paint, o = this.store.selectedObject;
+    if (!ph || !paint || !o || o.id !== paint.id) return '';
+    const ghost = { ...o, fills: { [ph.region]: o.shadeColour || paint.colour }, ps: {}, opacity: 1 };
+    const prims = renderObject(ghost, this.ctx).filter((p) => p.part === 'shading');
+    return `<g opacity="0.45" style="pointer-events:none">${primsToSVG(prims)}</g>`;
+  }
+
+  /** Special points on a set of axes near the pointer: intersections of graphs (with each other and the axes), then the graphs themselves. */
+  _graphSnap(A, screen) {
+    const ctx = this.ctx || makeContext(this.store.objects), F = A.F;
+    const curves = this.store.objects.filter((o) => (o.axesId ?? o.parentId) === A.ax.id && TYPES[o.type]?.curveFrame)
+      .map((o) => TYPES[o.type].curveFrame(o, ctx)).filter(Boolean).map((c) => c.f);
+    if (!curves.length) return null;
+    const near = (gx, gy) => { const s = this.toScreen(F.toW(gx, gy)); return Math.hypot(s[0] - screen[0], s[1] - screen[1]); };
+    const pts = [];
+    const roots = (h) => {
+      const N = 400, out = [];
+      let x0 = F.X0, y0 = h(x0);
+      for (let i = 1; i <= N; i++) {
+        const x1 = F.X0 + ((F.X1 - F.X0) * i) / N, y1 = h(x1);
+        if (isFinite(y0) && isFinite(y1) && (y0 === 0 || y0 * y1 < 0) && Math.abs(y1 - y0) < (F.Y1 - F.Y0)) {
+          let a = x0, b = x1;
+          for (let k = 0; k < 50; k++) { const m = (a + b) / 2; if (h(a) * h(m) <= 0) b = m; else a = m; }
+          out.push((a + b) / 2);
+        }
+        x0 = x1; y0 = y1;
+      }
+      return out;
+    };
+    const tidy = (v) => { const r = Math.round(v * 1e6) / 1e6; return Math.abs(r - Math.round(r)) < 1e-6 ? Math.round(r) : r; };
+    curves.forEach((f, i) => {
+      roots(f).forEach((x) => pts.push([x, 0])); // x-axis
+      if (F.X0 <= 0 && F.X1 >= 0 && isFinite(f(0))) pts.push([0, f(0)]); // y-axis
+      for (let j = i + 1; j < curves.length; j++) roots((x) => f(x) - curves[j](x)).forEach((x) => pts.push([x, f(x)]));
+    });
+    let best = null;
+    for (const [x, y] of pts) {
+      if (y < F.Y0 || y > F.Y1) continue;
+      const d = near(x, y);
+      if (d < SNAP_PX + 3 && (!best || d < best.d)) best = { d, g: [tidy(x), tidy(y)] };
+    }
+    if (best) return best.g;
+    if (this._shift) return null;
+    // on a graph line: keep the x you pointed at (snapped), with the graph's exact y
+    const g = F.fromW(...this.toWorld(screen[0] + this.rect.left, screen[1] + this.rect.top));
+    const st = this.store.settings.snap ? A.ax.snapStep || 0 : 0, x = st ? this._snapVal(g[0], st) : g[0];
+    for (const f of curves) { const y = f(x); if (isFinite(y) && y >= F.Y0 && y <= F.Y1 && near(x, y) < 8) return [x, tidy(y)]; }
+    return null;
   }
 
   /** A point on a graph: an existing point lying on a graph, or the nearest point of a curve. */
@@ -315,12 +373,14 @@ export class Canvas {
     const def = TYPES[obj.type];
     const hs = this._rawHandles(obj, this.ctx, this.store.part);
     if (!hs.length) return [];
+    const g = gxfOf(obj, this.ctx);
+    const T = (q) => (g ? gxfApply(g, q) : q);
     if (def.space === 'graph') {
       const F = this.ctx.frameOf(obj);
       if (!F) return [];
-      return hs.map((h) => ({ ...h, w: F.toW(h.p[0], h.p[1]) }));
+      return hs.map((h) => ({ ...h, w: T(F.toW(h.p[0], h.p[1])) }));
     }
-    return hs.map((h) => ({ ...h, w: h.p }));
+    return hs.map((h) => ({ ...h, w: T(h.p) }));
   }
 
   _renderOverlay() {
@@ -334,7 +394,7 @@ export class Canvas {
       const a = this.toScreen([x0, y1]), b = this.toScreen([x1, y0]);
       html += `<rect class="mde-selbox${this.store.part ? ' faint' : ''}" x="${a[0] - 6}" y="${a[1] - 6}" width="${b[0] - a[0] + 12}" height="${b[1] - a[1] + 12}"/>`;
       // rotation handle above the selection
-      if (!this.store.part && TYPES[obj.type]?.transform) {
+      if (!this.store.part && TYPES[obj.type]?.transform && !obj.gxf) {
         const cx = (a[0] + b[0]) / 2, top = a[1] - 6;
         this.rotInfo = { c: [(x0 + x1) / 2, (y0 + y1) / 2] };
         html += `<path d="M${cx} ${top}V${top - 18}" class="mde-rotline"/><circle class="mde-rot" cx="${cx}" cy="${top - 24}" r="6"><title>Drag to rotate (hold Shift for any angle)</title></circle>`;
@@ -349,7 +409,7 @@ export class Canvas {
   }
 
   _renderPreview() {
-    if (!this.tool) { this.previewG.innerHTML = ''; return; }
+    if (!this.tool) { this.previewG.innerHTML = this._paintPreview(); return; }
     let html = '';
     const cur = this.cursor?.pick;
     // ghost of the object being built
@@ -400,10 +460,25 @@ export class Canvas {
   _bind() {
     const svg = this.svg;
     svg.addEventListener('pointerdown', (e) => {
+      this._shift = e.shiftKey;
       if (e.button === 2) return;
       svg.setPointerCapture(e.pointerId);
       const start = this.toWorld(e.clientX, e.clientY);
       const base = { sx: e.clientX, sy: e.clientY, tx: this.view.tx, ty: this.view.ty, start, moved: false };
+      // paint bucket (Venn diagrams): click a region of the selected diagram to fill it
+      const paint = this.editor.paint, sel = this.store.selectedObject;
+      if (paint && sel && sel.id === paint.id && TYPES[sel.type]?.regionAt && e.button === 0) {
+        const g = gxfOf(sel, this.ctx);
+        const r = TYPES[sel.type].regionAt(sel, g ? gxfApply(gxfInverse(g), start) : start);
+        if (r) {
+          const n = structuredClone(sel);
+          n.fills = { ...(n.fills || {}) };
+          const colour = sel.shadeColour || paint.colour;
+          if (n.fills[r] && n.fills[r].toLowerCase() === String(colour).toLowerCase()) delete n.fills[r]; else n.fills[r] = colour;
+          this.store.replace(n);
+          return;
+        }
+      }
       if (this.tool) {
         // press-and-drag builds two-point objects (axes, rectangles, segments, circles, charts ...) in one go
         const canDrag = Array.isArray(this.tool.steps) && this.tool.steps.length >= 2 && !this.picks.length && e.button === 0;
@@ -439,6 +514,14 @@ export class Canvas {
       }
     });
     svg.addEventListener('pointermove', (e) => {
+      this._shift = e.shiftKey;
+      // paint bucket: preview the region under the pointer
+      const paint = this.editor.paint, psel = this.store.selectedObject;
+      if (paint && psel && psel.id === paint.id && !this.drag && TYPES[psel.type]?.regionAt) {
+        const pw = this.toWorld(e.clientX, e.clientY), g = gxfOf(psel, this.ctx);
+        const region = TYPES[psel.type].regionAt(psel, g ? gxfApply(gxfInverse(g), pw) : pw);
+        if (region !== this.paintHover?.region) { this.paintHover = region ? { region } : null; this._renderPreview(); }
+      } else if (this.paintHover) { this.paintHover = null; this._renderPreview(); }
       if (this.tool) {
         const r = this.rect;
         this.cursor = { screen: [e.clientX - r.left, e.clientY - r.top], pick: this._pickAt(e.clientX, e.clientY) };
@@ -461,7 +544,7 @@ export class Canvas {
         this.render();
         return;
       }
-      const w = this.toWorld(e.clientX, e.clientY);
+      let w = this.toWorld(e.clientX, e.clientY);
       const objects = clone(d.orig);
       const obj = objects.find((o) => o.id === d.id);
       if (!obj) return;
@@ -496,17 +579,23 @@ export class Canvas {
         if (!def.translate) return;
         const a = sp.from(d.start), b = sp.from(w);
         const ddx = this._snapVal(b[0] - a[0], e.shiftKey ? 0 : sp.step), ddy = this._snapVal(b[1] - a[1], e.shiftKey ? 0 : sp.step);
-        def.translate(obj, ddx, ddy);
+        // a turned / flipped object moves in its own coordinates
+        if (obj.gxf) { const L = gxfInverse(obj.gxf), q = [L[0] * ddx + L[1] * ddy, L[2] * ddx + L[3] * ddy]; def.translate(obj, q[0], q[1]); }
+        else def.translate(obj, ddx, ddy);
         for (const k of ['x', 'y']) if (typeof obj[k] === 'number') obj[k] = r2(obj[k]);
         // objects grouped inside this one move with it (graph objects follow their axes automatically)
         if (def.space !== 'graph') {
           for (const cid of this.store.descendantsOf(d.id)) {
             const c = objects.find((x) => x.id === cid), cd = TYPES[c?.type];
-            if (c && cd?.translate && cd.space !== 'graph') cd.translate(c, ddx, ddy);
+            if (!c || !cd?.translate || cd.space === 'graph') continue;
+            if (c.gxf) { const L = gxfInverse(c.gxf); cd.translate(c, L[0] * ddx + L[1] * ddy, L[2] * ddx + L[3] * ddy); } else cd.translate(c, ddx, ddy);
           }
         }
       } else if (d.mode === 'handle') {
         const ctx0 = makeContext(d.orig);
+        // a turned / flipped object: work in its own (untransformed) coordinates
+        const g = gxfOf(d.orig.find((o) => o.id === d.id), ctx0);
+        if (g) w = gxfApply(gxfInverse(g), w);
         const h = this._rawHandles(d.orig.find((o) => o.id === d.id), ctx0, d.part)[d.idx];
         if (!h) return;
         const step = e.shiftKey ? 0 : sp.step;
@@ -524,6 +613,7 @@ export class Canvas {
       this.store.setObjects(objects, 'canvas');
     });
     const end = (e) => {
+      this._shift = e.shiftKey;
       const d = this.drag;
       this.drag = null;
       try { svg.releasePointerCapture(e.pointerId); } catch { /* ignore */ }

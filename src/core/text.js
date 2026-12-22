@@ -109,7 +109,53 @@ function mathSpans(s, sh, out) {
 
 /** Approximate rendered width of a label (in em). Used to place labels clear of lines. */
 export function labelWidthEm(str) {
-  return labelSpans(str).reduce((w, s) => w + [...s.t].length * (s.sh ? 0.38 : 0.52), 0);
+  const segs = matrixSegments(str);
+  if (segs) return segs.reduce((w, g) => w + (g.matrix ? matrixSize(g.matrix).w : plainWidthEm(g.text)), 0);
+  return plainWidthEm(str);
+}
+function plainWidthEm(str) { return labelSpans(str).reduce((w, s) => w + [...s.t].length * (s.sh ? 0.38 : 0.52), 0); }
+
+// ---------- matrices: $\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}$, also \left| \begin{matrix} … \end{matrix} \right. ----------
+export const MATRIX_RE = /(?:\\left\s*(\\[{|]|[.(\[|])\s*)?\\begin\{([pbvBV]?matrix)\}([\s\S]*?)\\end\{\2\}(?:\s*\\right\s*(\\[}|]|[.)\]|]))?/;
+const ENV_DELIMS = { matrix: ['', ''], pmatrix: ['(', ')'], bmatrix: ['[', ']'], vmatrix: ['|', '|'], Vmatrix: ['‖', '‖'], Bmatrix: ['{', '}'] };
+const DELIM = { '.': '', '(': '(', ')': ')', '[': '[', ']': ']', '|': '|', '\\|': '‖', '\\{': '{', '\\}': '}' };
+/** The bracket drawn on each side of a matrix: '(', ')', '[', ']', '|', '‖', '{', '}' or '' (none). */
+export function matrixDelims(mx) {
+  const [l, r] = ENV_DELIMS[mx.env] || ['', ''];
+  return [mx.left != null ? DELIM[mx.left] ?? '' : l, mx.right != null ? DELIM[mx.right] ?? '' : r];
+}
+/** Split a label into plain-label pieces and matrices, or null if it has no matrix. */
+export function matrixSegments(str) {
+  let rest = String(str ?? '');
+  if (!MATRIX_RE.test(rest)) return null;
+  const segs = [];
+  let openMath = false; // the text before a matrix left $ open
+  while (rest) {
+    const m = MATRIX_RE.exec(rest);
+    if (!m) { segs.push({ text: (openMath ? '$' : '') + rest }); break; }
+    let before = (openMath ? '$' : '') + rest.slice(0, m.index);
+    const dollars = (before.match(/(?<!\\)\$/g) || []).length;
+    openMath = dollars % 2 === 1;
+    if (openMath) before += '$';
+    if (before.replace(/\$/g, '').trim()) segs.push({ text: before });
+    const rows = m[3].split(/\\\\/).map((r) => r.split('&').map((c) => c.trim()));
+    rest = rest.slice(m.index + m[0].length);
+    // a power straight after the matrix, e.g. ^{2} or ^{-1}
+    const pw = /^\s*\^(\{([^{}]*)\}|([^\s{}$\\]))/.exec(rest);
+    const power = pw ? (pw[2] ?? pw[3]) : null;
+    if (pw) rest = rest.slice(pw[0].length);
+    segs.push({ matrix: { env: m[2], rows: rows.length ? rows : [['']], left: m[1] ?? null, right: m[4] ?? null, power } });
+    if (openMath && /^\s*\$/.test(rest)) { rest = rest.replace(/^\s*\$/, ''); openMath = false; }
+  }
+  return segs;
+}
+/** Size of a matrix in em: entries are centred in columns, with brackets either side. */
+export function matrixSize(mx) {
+  const nc = Math.max(...mx.rows.map((r) => r.length));
+  const colW = Array.from({ length: nc }, (_, j) => Math.max(0.5, ...mx.rows.map((r) => plainWidthEm(`$${r[j] ?? ''}$`))));
+  const [L, R] = matrixDelims(mx);
+  const brL = L ? 0.45 : 0.1, brR = R ? 0.45 : 0.1, pw = mx.power ? plainWidthEm(`$${mx.power}$`) * 0.7 + 0.1 : 0;
+  return { colW, w: colW.reduce((a, b) => a + b, 0) + (nc - 1) * 0.8 + brL + brR + 0.2 + pw, h: mx.rows.length * 1.2 + 0.1, brL, brR, pw };
 }
 
 const escHTML = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -49,7 +49,7 @@ This is why the preview matches the compiled LaTeX. Never draw something in only
 
 `src/editor.js` holds the layout, top toolbar, dialogs (TikZ, image export), keyboard shortcuts and the public API.
 
-**Modules** (`src/modules/`): `shapes.js`, `graphing.js`, `charts.js`, `number.js`, `solids.js`, plus `common.js` (shared field groups, angle marks, tick and parallel marks, label placement, transforms). Each module registers types and a module entry: `{ id, name, icon, tools, presets?, templates }`.
+**Modules** (`src/modules/`): `shapes.js` (registers two modules: Basic = construct tools, Shapes = shape presets + templates; `number.js` adds its number-line tools to Basic and its Venn / tree diagrams to Charts — there is no separate Number module), `graphing.js`, `charts.js`, `number.js`, `solids.js`, plus `common.js` (shared field groups, angle marks, tick and parallel marks, label placement, transforms). Each module registers types and a module entry: `{ id, name, icon, tools, presets?, templates }`.
 
 ## Key concepts
 
@@ -79,3 +79,16 @@ This is why the preview matches the compiled LaTeX. Never draw something in only
 - New tools should go on the sidebar, and on the top bar (`data-qt`) if they're used constantly.
 - Text that a label shows should be editable at the top of the properties panel (`textKey`), and typing with a labelled object selected replaces its text.
 - Don't add `eval`, remote dependencies or a backend.
+
+## Conventions added later
+- New objects are sized at 1 cm per axis step via the optional type hook `unitSize(o)` (called by `editor.createObj` when no size was given, and for every template object unless the template has `keepSize: true`). `fitUnits`/`cmPerStep` in `common.js` do the maths.
+- Type hook `onSet(newObj, path, oldObj)` runs when a property is typed in the panel (axes use it to keep the scale).
+- Type flags `dataFirst` / `optionsTitle` put the options section above the style sections.
+- Text primitives support `font` (serif/sans/mono), `bold`, `italic`, `bg`, `border`; `RENDER_OPTS.font` is the global default. Labels may contain `pmatrix`/`bmatrix`/`vmatrix`/`Bmatrix`, drawn in the SVG preview by `matrixTextSVG`.
+- Settings `recentColours` (last 12 custom colours) and `font` are saved in the `mde-prefs` localStorage key; bump `PREFS_VERSION` in `editor.js` to reset saved palettes when the default palette changes.
+- Generic rotate / flip: any object without its own `transform` gets `obj.gxf = [a, b, c, d, e, f]` (90° turns and reflections only). `renderObject` applies it to the primitives (`transformPrims` in `scene.js`), `pointsOf`/`linesOf` map through it, the canvas maps handles and moves through its inverse. Graph objects use their axes' `gxf`.
+- 3D solids: each straight edge is its own part (`eAB` …), and `o.marks[part] = { ticks, arrows }` adds equal-length ticks / parallel arrows to any straight part.
+- Axes ends: `axisStart` / `axisEnd` ('none' | 'arrow') on charts, box plots, number lines and coordinate axes (`AXIS_ENDS`, `axisArrow` in `common.js`).
+- `arrowSize` (object or part) scales arrow heads; TikZ then uses `Stealth[scale=…]` from arrows.meta (loaded in standalone output).
+- Venn fills: `o.fills = { A: colour, AB: colour, out: colour }`; `regionAt(o, point)` is used by the paint bucket (`editor.paint`).
+- The matrix builder lives in `ui/keyboard.js` (`matrixToLatex`, `findMatrix`); labels may contain `\left| \begin{matrix} … \end{matrix} \right.` and a power `^{…}` after a matrix.

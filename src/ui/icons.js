@@ -28,4 +28,20 @@ export const ICONS = {
   fit: svg('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>'),
   image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>'),
   tex: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
+  rotCcw: svg('<path d="M4 4v5h5"/><path d="M4.6 9A8 8 0 1 1 6 16.5"/>'),
+  rotCw: svg('<path d="M20 4v5h-5"/><path d="M19.4 9A8 8 0 1 0 18 16.5"/>'),
+  flipH: svg('<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7 3 17h6z"/><path d="M15 7l6 10h-6z" fill="currentColor" fill-opacity=".25"/>'),
+  flipV: svg('<path d="M3 12h18" stroke-dasharray="2 2.5"/><path d="M7 9 17 3v6z"/><path d="M7 15l10 6v-6z" fill="currentColor" fill-opacity=".25"/>'),
+  axes: svg('<path d="M12 21V4"/><path d="m9.5 6.5 2.5-2.5 2.5 2.5"/><path d="M3 13h17"/><path d="m17.5 10.5 2.5 2.5-2.5 2.5"/><path d="M7 11.5v3M16 11.5v3M10.5 8h3M10.5 18h3" opacity=".5"/>'),
+  fn: svg('<path d="M3 18c3 0 4-12 9-12s5 8 9 8" /><path d="M3 21h18" opacity=".35"/>'),
+};
+
+/** Simple monochrome icons for the module tabs on the left. */
+export const MODULE_ICONS = {
+  basic: svg('<circle cx="5" cy="18" r="1.8" fill="currentColor"/><circle cx="19" cy="6" r="1.8" fill="currentColor"/><path d="M5 18 19 6"/><path d="M11 20h9"/>'),
+  shapes: svg('<path d="M12 4 21 19H3z"/>'),
+  graphing: svg('<path d="M4 3v18h17"/><path d="M6 18c3-1 4-11 7-11s4 6 7 7"/>'),
+  charts: svg('<path d="M4 21h17"/><rect x="5" y="12" width="3.5" height="8"/><rect x="10.5" y="6" width="3.5" height="14"/><rect x="16" y="9" width="3.5" height="11"/>'),
+  number: svg('<path d="M2.5 15h19"/><path d="m19 12.5 2.5 2.5-2.5 2.5M5 12.5 2.5 15 5 17.5"/><path d="M8 13v4M12 13v4M16 13v4"/><circle cx="8" cy="7.5" r="2"/><path d="M10 7.5h6"/>'),
+  solids: svg('<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>'),
 };

@@ -37,14 +37,20 @@ export function makeContext(objects) {
       const def = TYPES[obj?.type];
       if (!def?.points || depth > 8) return {};
       depth++;
-      try { return def.points(obj, ctx) || {}; } finally { depth--; }
+      try {
+        const pts = def.points(obj, ctx) || {}, g = gxfOf(obj, ctx);
+        return g ? Object.fromEntries(Object.entries(pts).map(([k, v]) => [k, gxfApply(g, v)])) : pts;
+      } finally { depth--; }
     },
     /** Named line parts of an object: { part: [a, b] } */
     linesOf(obj) {
       const def = TYPES[obj?.type];
       if (!def?.lines || depth > 8) return {};
       depth++;
-      try { return def.lines(obj, ctx) || {}; } finally { depth--; }
+      try {
+        const ls = def.lines(obj, ctx) || {}, g = gxfOf(obj, ctx);
+        return g ? Object.fromEntries(Object.entries(ls).map(([k, v]) => [k, v.map((q) => gxfApply(g, q))])) : ls;
+      } finally { depth--; }
     },
     /** Resolve a slot ({x,y,ref?} or [x,y]) to world coordinates. */
     pt(slot) {
@@ -82,16 +88,21 @@ export function applyOverrides(prims, obj) {
     const part = p0.part || 'main';
     const o = ps[part];
     const p = { ...p0, part };
+    if (obj.arrowSize != null && p.k === 'path') p.arrowSize = obj.arrowSize;
     if (o) {
       if (o.hide) continue;
       if (p.k === 'text') {
         if (o.textColor) p.color = o.textColor;
         if (o.size) p.size = o.size;
         if (o.bold != null) p.bold = o.bold;
+        if (o.italic != null) p.italic = o.italic;
         if (o.text != null) p.text = o.text;
-        if (o.font) p.font = o.font === 'serif' ? undefined : o.font;
+        if (o.font) p.font = o.font;
+        const wasBoxed = !!(p.bg || p.border);
         if (o.bg) p.bg = o.bg === 'none' ? undefined : o.bg;
         if (o.border) p.border = o.border === 'none' ? undefined : o.border;
+        // a label given a box moves out a little so the box doesn't cover its point or line
+        if (!wasBoxed && (p.bg || p.border) && p.away) p.p = [p.p[0] + p.away[0] * 0.13, p.p[1] + p.away[1] * 0.13];
         if (o.dx || o.dy) p.p = [p.p[0] + (o.dx || 0), p.p[1] + (o.dy || 0)];
       } else if (p.k === 'dot') {
         if (o.color) p.color = o.color;
@@ -103,6 +114,7 @@ export function applyOverrides(prims, obj) {
           if (o.lw != null) p.lw = o.lw;
           if (o.dash && !p.fixedDash) p.dash = o.dash;
           if (o.arrow && p.arrowable) p.arrow = o.arrow;
+          if (o.arrowSize != null) p.arrowSize = o.arrowSize;
         }
         if ((p.fill && p.fill !== 'none') || p.fillable) {
           if (o.fill) p.fill = o.fill;
@@ -118,11 +130,68 @@ export function applyOverrides(prims, obj) {
   return out;
 }
 
+// ---------- generic rotate / flip (for objects without their own transform) ----------
+// obj.gxf = [a, b, c, d, e, f]: x' = a·x + b·y + e, y' = c·x + d·y + f, where [a b; c d] is a 90° rotation or a reflection.
+export const gxfApply = (g, [x, y]) => [g[0] * x + g[1] * y + g[4], g[2] * x + g[3] * y + g[5]];
+export const gxfLinear = (g, [x, y]) => [g[0] * x + g[1] * y, g[2] * x + g[3] * y];
+export function gxfInverse(g) {
+  const det = g[0] * g[3] - g[1] * g[2];
+  const a = g[3] / det, b = -g[1] / det, c = -g[2] / det, d = g[0] / det;
+  return [a, b, c, d, -(a * g[4] + b * g[5]), -(c * g[4] + d * g[5])];
+}
+/** g2 after g1 */
+export const gxfCompose = (g2, g1) => [
+  g2[0] * g1[0] + g2[1] * g1[2], g2[0] * g1[1] + g2[1] * g1[3], g2[2] * g1[0] + g2[3] * g1[2], g2[2] * g1[1] + g2[3] * g1[3],
+  g2[0] * g1[4] + g2[1] * g1[5] + g2[4], g2[2] * g1[4] + g2[3] * g1[5] + g2[5],
+];
+const ANCHOR_VEC = { north: [0, 1], south: [0, -1], east: [1, 0], west: [-1, 0], 'north east': [1, 1], 'north west': [-1, 1], 'south east': [1, -1], 'south west': [-1, -1] };
+function mapAnchor(g, a) {
+  const v = ANCHOR_VEC[a];
+  if (!v) return a;
+  const [x, y] = gxfLinear(g, v), sx = Math.round(x), sy = Math.round(y);
+  return [sy > 0 ? 'north' : sy < 0 ? 'south' : '', sx > 0 ? 'east' : sx < 0 ? 'west' : ''].filter(Boolean).join(' ') || 'center';
+}
+/** Map a direction angle (degrees) through the linear part. */
+const mapAng = (g, deg) => { const r = (deg * Math.PI) / 180, v = gxfLinear(g, [Math.cos(r), Math.sin(r)]); return (Math.atan2(v[1], v[0]) * 180) / Math.PI; };
+export function transformPrims(prims, g) {
+  const P = (q) => gxfApply(g, q), det = g[0] * g[3] - g[1] * g[2], swap = Math.abs(g[1]) > 0.5;
+  return prims.map((p0) => {
+    const p = { ...p0 };
+    if (p.pts) p.pts = p.pts.map(P);
+    if (p.p) p.p = P(p.p);
+    if (p.c) p.c = P(p.c);
+    if (p.k === 'text' && p.anchor) p.anchor = mapAnchor(g, p.anchor);
+    if (p.k === 'arc' || p.k === 'ellipse') {
+      if (swap) { const rx = p.rx, ry = p.ry ?? p.rx; p.rx = ry; p.ry = rx; }
+      if (p.k === 'arc') {
+        // the angles are parameter angles of the (possibly swapped) ellipse
+        const a0 = Math.round(mapAng(g, p.a0) * 1e6) / 1e6;
+        p.a1 = a0 + det * (p.a1 - p.a0); p.a0 = a0;
+        if (det < 0) { const t = p.a0; p.a0 = p.a1; p.a1 = t; }
+      }
+    }
+    if (p.k === 'region') {
+      const [x0, y0, x1, y1] = p.box, q0 = P([x0, y0]), q1 = P([x1, y1]);
+      p.box = [Math.min(q0[0], q1[0]), Math.min(q0[1], q1[1]), Math.max(q0[0], q1[0]), Math.max(q0[1], q1[1])];
+      p.incl = (p.incl || []).map((c) => ({ ...c, c: P(c.c) })); p.excl = (p.excl || []).map((c) => ({ ...c, c: P(c.c) }));
+    }
+    return p;
+  });
+}
+/** The generic transform that applies to an object: its own, or (graph objects) its axes'. */
+export function gxfOf(obj, ctx) {
+  if (obj.gxf) return obj.gxf;
+  if (TYPES[obj.type]?.space === 'graph' && ctx) return ctx.byId.get(obj.axesId)?.gxf || null;
+  return null;
+}
+
 export function renderObject(obj, ctx) {
   const def = TYPES[obj.type];
   if (!def || obj.hidden || ctx?.isHidden?.(obj)) return [];
   try {
-    return applyOverrides((def.render(obj, ctx) || []).filter(Boolean), obj);
+    const g = gxfOf(obj, ctx);
+    const raw = (def.render(obj, ctx) || []).filter(Boolean);
+    return applyOverrides(g ? transformPrims(raw, g) : raw, obj);
   } catch (e) {
     console.warn('Render failed for', obj, e);
     return [];

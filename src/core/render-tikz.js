@@ -53,7 +53,9 @@ function joinCoords(pts, sep = ' -- ') {
 function primToTikz(p, ct) {
   if (p.k === 'path') {
     if (!p.pts || p.pts.length < 2) return '';
-    const arrow = { end: '->', start: '<-', both: '<->' }[p.arrow];
+    // arrow heads: TikZ's stealth, or a scaled Stealth (arrows.meta) when the size has been changed
+    const sz = p.arrowSize && Math.abs(p.arrowSize - 1) > 1e-6 ? `{Stealth[scale=${n(p.arrowSize)}]}` : null;
+    const arrow = sz ? { end: `-${sz}`, start: `${sz}-`, both: `${sz}-${sz}` }[p.arrow] : { end: '->', start: '<-', both: '<->' }[p.arrow];
     // open path with a fill: fill the closed region first, then stroke the open line
     if (p.fill && p.fill !== 'none' && !p.closed) {
       const f = styleOpts(p, ct, { stroke: false });
@@ -101,8 +103,8 @@ function primToTikz(p, ct) {
     const c = ct.name(p.color ?? '#000000');
     if (c !== 'black') o.push(`text=${c}`);
     const size = p.size && p.size !== 'normalsize' && FONT_SIZES[p.size] ? `\\${p.size}` : '';
-    const fam = { sans: '\\sffamily', mono: '\\ttfamily' }[p.font] || '';
-    if (size || p.bold || fam) o.push(`font=${fam}${size}${p.bold ? '\\bfseries' : ''}`);
+    const fam = { sans: '\\sffamily', mono: '\\ttfamily' }[p.font || RENDER_OPTS.font] || '';
+    if (size || p.bold || p.italic || fam) o.push(`font=${fam}${size}${p.bold ? '\\bfseries' : ''}${p.italic ? '\\itshape' : ''}`);
     if (p.bg && p.bg !== 'none') o.push(`fill=${ct.name(p.bg)}`);
     if (p.border && p.border !== 'none') o.push(`draw=${ct.name(p.border)}`, 'line width=0.6pt');
     if ((p.bg && p.bg !== 'none') || (p.border && p.border !== 'none')) o.push(`inner sep=${n(p.pad ?? 2.5)}pt`);
@@ -150,10 +152,12 @@ export function buildTikz(items, opts = {}) {
   const indent = (s) => s.split('\n').map((l) => `  ${l}`).join('\n');
   const pic = [`\\begin{tikzpicture}[${picOpts.join(', ')}]`, ...body.map(indent), '\\end{tikzpicture}'].join('\n');
   const defs = ct.defs();
-  if (!opts.standalone) return (defs ? `${defs}\n` : '') + pic;
+  const meta = /Stealth\[/.test(pic) ? '% needs \\usetikzlibrary{arrows.meta} in your preamble (resized arrow heads)\n' : '';
+  if (!opts.standalone) return meta + (defs ? `${defs}\n` : '') + pic;
   return [
     '\\documentclass[tikz,border=5pt]{standalone}',
     '\\usepackage{amsmath,amssymb}',
+    '\\usetikzlibrary{arrows.meta}',
     '\\begin{document}',
     defs,
     pic,

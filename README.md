@@ -15,7 +15,17 @@ A browser-based editor for maths teachers that works like GeoGebra and exports T
 
 - **Typing replaces a label.** With a labelled object or label selected, just start typing.
 - **Drag a line itself.** Select an object, click one of its sides (or a segment or axis) to pick it out, then drag that line. Its two end points move together.
-- **Rotate and flip.** Drag the round handle above a selected shape (snaps to 15°; hold Shift for any angle). The *Rotate & flip* panel section has ⟲ 90°, ⟳ 90°, flip left↔right, flip upside down and rotate-by-any-angle.
+- **Rotate and flip.** Drag the round handle above a selected shape (snaps to 15°; hold Shift for any angle), or use the rotate and flip buttons on the top toolbar. They are greyed out when the selection can't be rotated (graph objects, or a single part).
+- **1 unit = 1 cm.** New axes, charts and number lines come in with each step 1 cm (2 cm for short axes), lined up with the canvas dots. Typing a new axis range keeps that scale.
+- **Colours.** Every colour choice has the palette, a colour wheel for any colour, and a ▾ button showing the last 12 colours you picked with the wheel.
+- **Text style.** Any text or label can be serif, sans or typewriter, bold, italic, with a background fill and a box outline. ⚙ Options → Text switches the whole diagram to sans serif.
+- **Matrices.** Click in a text box, open the maths keyboard and press **[▦] Matrix**. Type each entry in its own box (the keyboard keys work in the boxes too), add or remove rows and columns, choose the brackets (none, ( ), [ ], | |, ‖ ‖, { } or a bar on one side), and optionally a name before (e.g. *A =*) and a power (e.g. 2 or −1). Press **Insert**. To change a matrix later, put the cursor in it and press **Edit matrix in text box**.
+- **Hide.** Press **H** to hide the selected object (or part) – except when a text box or label is selected, where H is just typed. Show it again with the eye in the selection pane or the parts list.
+- **Venn diagrams.** Press the 🪣 paint bucket, then click regions to fill them (the region under the pointer is previewed); click again to clear. Colour and opacity are set next to it.
+- **Points on axes.** The Point tool snaps to the axes' grid, onto graph lines and to where graphs cross each other or the axes. Hold **Shift** to place a point freely.
+- **Axis scale.** Select an axis (or the whole axes) to type its range and its scale ("1 cm on the page = … units"), separately for x and y.
+- **Formulae.** The maths keyboard's *Formulae* tab inserts standard GCSE and A-Level formulae into a label.
+- **Panels.** Drag the edge of the left panel or the properties panel to resize it (double-click the edge to reset).
 - **Line ends.** Every segment has a separate start and end style: none, arrow, dot, open dot or bar.
 - **Angles.** Click three points, or two lines, including two sides that meet at a point. Arms are only drawn where there isn't already a line.
 - **Axis tool.** Click where the axis starts (0), then where the arrow ends (or drag). Ticks are every 1 unit, with numbers from 0 and optional sub-ticks. The title goes under the end of a horizontal axis and beside a vertical one. Start a second axis on the first one's 0 to make a pair of axes.
@@ -55,6 +65,7 @@ A browser-based editor for maths teachers that works like GeoGebra and exports T
 
 | Module | Tools | Templates (GCSE / A-Level style) |
 |---|---|---|
+| **Basic** | Points, midpoints, segments, vectors, arrows, parallel and perpendicular lines, polygons, rectangles, circles, sectors, angles, text, north lines, grids (squares, graph paper, dots, isometric), number lines and inequalities | Inequalities, blank and decimal number lines |
 | **Shapes** | Triangles, right-angled triangles, rectangles, squares, parallelograms, trapezia, kites, rhombi, regular polygons, compound L-shapes, circles (with circle-theorem points, chords and tangents), sectors/arcs/segments, line segments, vectors, points, angles, text, north lines (bearings), squared/dotted/isometric paper | Pythagoras, SOHCAHTOA, sine/cosine rule, isosceles, parallel lines, angle at the centre, tangent & radius, sector, compound area, trapezium area, bearings, hexagon, similar triangles, vectors |
 | **Graphing** | Axes (grid/graph paper, π or degree scales), function graphs `y = f(x)`, points (with dashed lines to the axes), asymptotes and lines like x = a or y = b, shaded areas between curves, shapes and line graphs on the grid | Quadratic, straight line, simultaneous equations, trig (degrees and radians), area under a curve, cubic, reciprocal with asymptotes, exponential, transformations, distance–time, inequality regions, graph paper |
 | **Charts & Stats** | Bar charts (single, dual or composite), histograms (unequal widths, frequency density calculated for you), pie charts, box plots, scatter graphs (with line of best fit), line graphs, cumulative frequency, frequency polygons, frequency trees, stem and leaf (including back-to-back) | Including "complete the histogram" and "complete the pie chart" versions with blank bars or sectors; frequency trees with empty boxes (leave a number blank); stem and leaf with the leaves left blank |

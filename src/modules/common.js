@@ -48,7 +48,32 @@ export function shiftSlot(s, dx, dy) { if (s && !s.ref) { s.x += dx; s.y += dy; 
 // ---- style extractors ----
 export const S = (o) => ({ color: o.color, lw: o.lw, dash: o.dash });
 export const F = (o) => (o.fillOpacity > 0 ? { fill: o.fill, fillOpacity: o.fillOpacity } : {});
-export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize', ...(o.font && o.font !== 'serif' ? { font: o.font } : {}), ...(o.bg && o.bg !== 'none' ? { bg: o.bg } : {}), ...(o.border && o.border !== 'none' ? { border: o.border } : {}) });
+export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize', ...(o.font ? { font: o.font } : {}), ...(o.bold ? { bold: true } : {}), ...(o.italic ? { italic: true } : {}), ...(o.bg && o.bg !== 'none' ? { bg: o.bg } : {}), ...(o.border && o.border !== 'none' ? { border: o.border } : {}) });
+/** Whole centimetres per axis step, so ticks and grid lines land on the canvas dots (at least ~6 cm long). */
+export function cmPerStep(nSteps) { let u = 1; while (nSteps * u < 6 && u < 8) u *= 2; return u; }
+/** Size a frame so that each axis step is a whole number of centimetres, with its corner on a dot. */
+export function fitUnits(o, xr, yr, { w = 'width', h = 'height', keep = false } = {}) {
+  // keep: stay close to the current size (whole cm per step), otherwise use the standard size
+  const per = (n, len) => (keep ? Math.max(1, Math.round(len / n)) : cmPerStep(n));
+  if (xr) { const n = Math.max(1, Math.round((xr.max - xr.min) / xr.step)); o[w] = +((((xr.max - xr.min) / xr.step) * per(n, o[w]))).toFixed(4); }
+  else if (w in o) o[w] = Math.max(1, Math.round(o[w]));
+  if (yr) { const n = Math.max(1, Math.round((yr.max - yr.min) / yr.step)); o[h] = +((((yr.max - yr.min) / yr.step) * per(n, o[h]))).toFixed(4); }
+  if (typeof o.x === 'number') o.x = Math.round(o.x);
+  if (typeof o.y === 'number') o.y = Math.round(o.y);
+  // a scale that starts between ticks (e.g. 5 to 45 in steps of 10): shift the frame so every tick is on a dot
+  const align = (r, len, pos) => {
+    if (!r || typeof o[pos] !== 'number') return;
+    const u = o[len] / (r.max - r.min), zero = o[pos] - r.min * u, tick0 = zero + Math.ceil(r.min / r.step - 1e-9) * r.step * u;
+    o[pos] = +(o[pos] + Math.round(tick0) - tick0).toFixed(4);
+  };
+  align(xr, w, 'x'); align(yr, h, 'y');
+}
+/** Start / end styles for axes: 'none' stops at the last value, 'arrow' runs a little past it with an arrow head. */
+export const AXIS_ENDS = [['none', '— None'], ['arrow', '→ Arrow']];
+export const axisArrow = (start, end) => (start === 'arrow' ? (end === 'arrow' ? 'both' : 'start') : end === 'arrow' ? 'end' : 'none');
+export const axisEndFields = (startKey = 'axisStart', endKey = 'axisEnd', fbStart = 'none', fbEnd = 'none') => [
+  { type: 'row', label: 'Axis ends', fields: [{ key: startKey, label: 'Start', type: 'select', options: AXIS_ENDS, fallback: fbStart }, { key: endKey, label: 'End', type: 'select', options: AXIS_ENDS, fallback: fbEnd }] },
+];
 export const FONT_OPTIONS = [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Typewriter']];
 
 export const fontCm = (size) => (FONT_SIZES[size] ?? 10) * PT;
@@ -66,10 +91,14 @@ const POS_DIR = {
   above: [0, 1], below: [0, -1], left: [-1, 0], right: [1, 0],
   'above left': [-0.71, 0.71], 'above right': [0.71, 0.71], 'below left': [-0.71, -0.71], 'below right': [0.71, -0.71],
 };
+/** Extra distance for a label drawn in a box (background or outline), in cm. */
+export const BOX_PAD = 0.13;
 export function labelPrim(p, text, pos, t, gap = 0.12, part = 'label') {
   if (!text) return null;
   if (pos === 'center' || !POS_DIR[pos]) return { k: 'text', p, text, ...t, part };
-  return { k: 'text', p: labelOffset(p, POS_DIR[pos], text, t.size, gap), text, ...t, part };
+  // a label in a box sits a little further out so the box doesn't cover the point
+  const boxed = (t.bg && t.bg !== 'none') || (t.border && t.border !== 'none');
+  return { k: 'text', p: labelOffset(p, POS_DIR[pos], text, t.size, gap + (boxed ? BOX_PAD : 0)), text, ...t, part, away: norm(POS_DIR[pos]) };
 }
 
 /**
@@ -139,7 +168,8 @@ export function parallelMarks(a, b, count, stroke, size = 0.12, part) {
 export function sideLabel(a, b, text, side, t, gap = 0.12, part) {
   if (!text) return null;
   const d = norm(sub(b, a)), n = mul(perp(d), side);
-  return { k: 'text', p: labelOffset(mul(add(a, b), 0.5), n, text, t.size, gap), text, ...t, part };
+  const boxed = (t.bg && t.bg !== 'none') || (t.border && t.border !== 'none');
+  return { k: 'text', p: labelOffset(mul(add(a, b), 0.5), n, text, t.size, gap + (boxed ? BOX_PAD : 0)), text, ...t, part, away: n };
 }
 
 /** Arrow in the middle of a segment (vectors). */

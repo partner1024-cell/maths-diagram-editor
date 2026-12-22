@@ -1,7 +1,7 @@
 // SVG backend: draws primitives in world units (cm, y-up). The caller wraps the output in a
 // group with transform "scale(s,-s)" so the preview is an exact, scalable mirror of the TikZ output.
-import { PT, FONT_SIZES, labelToSVG, labelWidthEm } from './text.js';
-const FONT_FAMILY = { sans: "'Latin Modern Sans','Helvetica Neue',Arial,sans-serif", mono: "'Latin Modern Mono','Courier New',monospace" };
+import { PT, FONT_SIZES, labelToSVG, labelWidthEm, matrixSegments, matrixSize, matrixDelims } from './text.js';
+const FONT_FAMILY = { serif: "'Latin Modern Roman','Times New Roman',serif", sans: "'Latin Modern Sans','Helvetica Neue',Arial,sans-serif", mono: "'Latin Modern Mono','Courier New',monospace" };
 import { norm, sub, add, mul, perp, toRad } from './geom.js';
 
 const f = (v) => +(+v).toFixed(4);
@@ -10,7 +10,52 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').repl
 
 export const DEFAULTS = { color: '#000000', lw: 0.8, dash: 'solid' };
 /** Rendering context shared by both backends (set by the editor). */
-export const RENDER_OPTS = { background: '#ffffff' };
+export const RENDER_OPTS = { background: '#ffffff', font: 'serif' };
+
+/** A label containing matrices: pieces of text and grids of entries with brackets, laid out in a row. */
+function matrixTextSVG(p, segs, fs, a, ta, rot, tAttrs) {
+  const items = segs.map((g) => (g.matrix ? { mx: g.matrix, ...matrixSize(g.matrix) } : { text: g.text, w: labelWidthEm(g.text), h: 1.15 }));
+  const pad = p.bg || p.border ? (p.pad ?? 2.5) * PT : 0.05 * fs;
+  const W = items.reduce((s2, it) => s2 + it.w, 0) * fs + 2 * pad, H = Math.max(...items.map((it) => it.h)) * fs + 2 * pad;
+  const left = ta === 'start' ? 0 : ta === 'middle' ? -W / 2 : -W;
+  const top = a.includes('north') ? 0 : a.includes('south') ? -H : -H / 2;
+  const cy = top + H / 2; // centre line (SVG y grows downwards inside the flipped group)
+  const col = p.color ?? '#000000', sw = f(0.5 * PT);
+  let x = left + pad, body = '';
+  if (p.bg || p.border) body += `<rect x="${f(left)}" y="${f(top)}" width="${f(W)}" height="${f(H)}" fill="${p.bg || 'none'}" stroke="${p.border || 'none'}" stroke-width="${f(0.6 * PT)}"/>`;
+  for (const it of items) {
+    if (it.text != null) {
+      body += `<text x="${f(x)}" y="${f(cy + fs * 0.33)}" ${tAttrs}>${labelToSVG(it.text, fs)}</text>`;
+    } else {
+      const mh = it.h * fs, y0 = cy - mh / 2, y1 = cy + mh / 2;
+      const [Ld, Rd] = matrixDelims(it.mx);
+      const xl = x + 0.1 * fs, xr = x + (it.w - it.pw) * fs - 0.1 * fs;
+      const stroke = `fill="none" stroke="${col}" stroke-width="${sw}"`;
+      // dir = 1: left bracket (opens to the right); -1: right bracket
+      const bracket = (ch, xb, dir, bw) => {
+        if (ch === '(' || ch === ')') return `<path d="M${f(xb + dir * bw * 0.55)} ${f(y0)}Q${f(xb - dir * bw * 0.25)} ${f(cy)} ${f(xb + dir * bw * 0.55)} ${f(y1)}" ${stroke}/>`;
+        if (ch === '[' || ch === ']') return `<path d="M${f(xb + dir * bw * 0.6)} ${f(y0)}H${f(xb + dir * bw * 0.15)}V${f(y1)}H${f(xb + dir * bw * 0.6)}" ${stroke}/>`;
+        if (ch === '|') return `<path d="M${f(xb + dir * bw * 0.3)} ${f(y0)}V${f(y1)}" ${stroke}/>`;
+        if (ch === '‖') return `<path d="M${f(xb + dir * bw * 0.2)} ${f(y0)}V${f(y1)}M${f(xb + dir * bw * 0.45)} ${f(y0)}V${f(y1)}" ${stroke}/>`;
+        if (ch === '{' || ch === '}') return `<path d="M${f(xb + dir * bw * 0.6)} ${f(y0)}Q${f(xb + dir * bw * 0.2)} ${f(y0)} ${f(xb + dir * bw * 0.3)} ${f(cy - mh * 0.25)}T${f(xb)} ${f(cy)}M${f(xb + dir * bw * 0.6)} ${f(y1)}Q${f(xb + dir * bw * 0.2)} ${f(y1)} ${f(xb + dir * bw * 0.3)} ${f(cy + mh * 0.25)}T${f(xb)} ${f(cy)}" ${stroke}/>`;
+        return '';
+      };
+      body += bracket(Ld, xl, 1, it.brL * fs) + bracket(Rd, xr, -1, it.brR * fs);
+      let cx = xl + it.brL * fs;
+      it.colW.forEach((cw, j) => {
+        it.mx.rows.forEach((r, i) => {
+          const t = r[j] ?? '';
+          if (t) body += `<text x="${f(cx + (cw * fs) / 2)}" y="${f(y0 + (0.05 + 1.2 * i + 0.6) * fs + fs * 0.33)}" text-anchor="middle" ${tAttrs}>${labelToSVG(`$${t}$`, fs)}</text>`;
+        });
+        cx += (cw + 0.8) * fs;
+      });
+      // a power such as ^2 or ^{-1} sits at the top right of the bracket
+      if (it.mx.power) body += `<text x="${f(xr + 0.12 * fs)}" y="${f(y0 + fs * 0.55)}" ${tAttrs.replace(/font-size="[^"]*"/, `font-size="${f(fs * 0.7)}"`)}>${labelToSVG(`$${it.mx.power}$`, fs * 0.7)}</text>`;
+    }
+    x += it.w * fs;
+  }
+  return `<g transform="translate(${f(p.p[0])} ${f(p.p[1])}) scale(1 -1)${rot}">${body}</g>`;
+}
 
 function strokeAttrs(p) {
   const color = p.color === undefined ? DEFAULTS.color : p.color;
@@ -31,7 +76,7 @@ function fillAttrs(p) {
 // Arrow head similar in proportion to TikZ "stealth"
 function arrowHead(tip, from, p) {
   const lw = (p.lw ?? DEFAULTS.lw);
-  const L = (3 + 2.2 * lw) * PT, W = L * 0.75;
+  const L = (3 + 2.2 * lw) * PT * (p.arrowSize ?? 1), W = L * 0.75;
   const d = norm(sub(tip, from)), n = perp(d);
   const back = sub(tip, mul(d, L));
   const a = add(back, mul(n, W / 2)), b = add(back, mul(n, -W / 2)), inset = sub(tip, mul(d, L * 0.7));
@@ -121,9 +166,13 @@ export function primsToSVG(prims, opts = {}) {
       const dy = a.includes('north') ? fs * 0.75 : a.includes('south') ? -fs * 0.25 : fs * 0.33;
       const dx = a.includes('west') ? PT : a.includes('east') ? -PT : 0;
       const rot = p.rotate ? ` rotate(${-p.rotate})` : '';
-      const fam = FONT_FAMILY[p.font] ? ` font-family="${FONT_FAMILY[p.font]}"` : '';
-      const tAttrs = `font-size="${f(fs)}" fill="${p.color ?? '#000000'}"${p.bold ? ' font-weight="bold"' : ''}${fam}`;
-      if (p.bg || p.border) {
+      const fontKey = p.font || RENDER_OPTS.font;
+      const fam = fontKey !== 'serif' && FONT_FAMILY[fontKey] ? ` font-family="${FONT_FAMILY[fontKey]}"` : '';
+      const tAttrs = `font-size="${f(fs)}" fill="${p.color ?? '#000000'}"${p.bold ? ' font-weight="bold"' : ''}${p.italic ? ' font-style="italic"' : ''}${fam}`;
+      const segs = matrixSegments(p.text);
+      if (segs) {
+        m = matrixTextSVG(p, segs, fs, a, ta, rot, tAttrs);
+      } else if (p.bg || p.border) {
         // text in a box: estimate the box from the label width (TikZ measures it exactly)
         const pad = (p.pad ?? 2.5) * PT, w = labelWidthEm(p.text) * fs + 2 * pad, h = fs * 1.15 + 2 * pad;
         const left = ta === 'start' ? 0 : ta === 'middle' ? -w / 2 : -w;
@@ -174,11 +223,13 @@ export function primsBBox(prims) {
     } else if (p.k === 'dot') { const r = (p.r ?? 2) * PT; inc(p.p[0] - r, p.p[1] - r); inc(p.p[0] + r, p.p[1] + r); }
     else if (p.k === 'text' && p.text) {
       const fs = (FONT_SIZES[p.size] ?? 10) * PT;
-      const w = String(p.text).replace(/\$|\\[a-z]+|[{}^_]/g, '').length * fs * 0.5 + fs * 0.3;
+      const segs = matrixSegments(p.text);
+      const w = segs ? labelWidthEm(p.text) * fs + fs * 0.3 : String(p.text).replace(/\$|\\[a-z]+|[{}^_]/g, '').length * fs * 0.5 + fs * 0.3;
+      const hh = segs ? Math.max(1.1, ...segs.filter((g) => g.matrix).map((g) => matrixSize(g.matrix).h)) * fs : fs * 1.1;
       const a = p.anchor || 'center';
       const xL = a.includes('west') ? 0 : a.includes('east') ? -w : -w / 2;
-      const yB = a.includes('north') ? -fs * 1.1 : a.includes('south') ? 0 : -fs * 0.55;
-      inc(p.p[0] + xL, p.p[1] + yB); inc(p.p[0] + xL + w, p.p[1] + yB + fs * 1.1);
+      const yB = a.includes('north') ? -hh : a.includes('south') ? 0 : -hh / 2;
+      inc(p.p[0] + xL, p.p[1] + yB); inc(p.p[0] + xL + w, p.p[1] + yB + hh);
     } else if (p.k === 'region') { inc(p.box[0], p.box[1]); inc(p.box[2], p.box[3]); }
   }
   return b;

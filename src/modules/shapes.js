@@ -3,7 +3,7 @@
 // by clicking an existing point stays attached to it. Every primitive carries a `part` so sides, vertices,
 // labels and angle marks can be selected and styled individually.
 import { registerType, registerModule } from '../core/registry.js';
-import { add, sub, mul, norm, polar, angDeg, signedArea, dist, norm360, dirDeg, mid } from '../core/geom.js';
+import { add, sub, mul, norm, polar, angDeg, signedArea, dist, norm360, dirDeg, mid, fmtNum } from '../core/geom.js';
 import {
   strokeDefaults, fillDefaults, textDefaults, S, F, T, slot, slotHandle, shiftSlot, STYLE_DEFAULTS, mapSlot, mapAngle, FONT_OPTIONS,
   labelPrim, angleMarker, tickMarks, parallelMarks, sideLabel, midArrow, labelOffset, LABEL_POS, MARK_OPTIONS,
@@ -40,7 +40,6 @@ registerType({
   defaults: (a) => ({ x: at(a)[0], y: at(a)[1], mid: a?.mid ?? null, label: a?.label ?? 'P', labelPos: 'above right', style: 'dot', size: 2, color: STYLE_DEFAULTS.line, ...textDefaults }),
   fields: [
     { key: 'label', label: 'Label', type: 'text' },
-    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
     { key: 'style', label: 'Marker', type: 'segmented', options: POINT_STYLES },
     { key: 'size', label: 'Marker size', type: 'slider', min: 0.5, max: 5, step: 0.25 },
     { type: 'row', label: 'Position', show: (o) => !o.mid, fields: [{ key: 'x', label: 'x', type: 'number', step: 0.1 }, { key: 'y', label: 'y', type: 'number', step: 0.1 }] },
@@ -50,16 +49,17 @@ registerType({
   slotPathOf: (part, o) => (part === 'p' && !o.mid ? '' : null),
   render(o, ctx) {
     const p = this.pos(o, ctx);
+    // the label first, so a label box never covers the point
     return [
+      labelPrim(p, o.label, o.labelPos, T(o), 0.12, 'label'),
       ...pointMarker(p, o.style, o.size, o.color, 'point'),
       { k: 'hit', p, r: 0.12, part: 'point' },
-      labelPrim(p, o.label, o.labelPos, T(o), 0.12, 'label'),
     ];
   },
   partName: (o, part) => (part === 'label' ? `Label ${o.label}` : `Point ${o.label}`),
   partFields: (o, part) => (part === 'point'
     ? [{ key: 'style', label: 'Marker', type: 'segmented', options: POINT_STYLES }, { key: 'size', label: 'Size', type: 'slider', min: 0.5, max: 5, step: 0.25 }]
-    : [{ key: 'labelPos', label: 'Position', type: 'select', options: LABEL_POS }]),
+    : []),
   textKey: (o, part) => (part === 'label' ? 'label' : null),
   handles: (o) => (o.mid ? [] : [{ p: [o.x, o.y], slotPath: '' }]),
   translate: (o, dx, dy) => { if (!o.mid) { o.x += dx; o.y += dy; } },
@@ -99,7 +99,6 @@ registerType({
   fields: [
     { type: 'row', label: 'Ends', fields: [{ key: 'startStyle', label: 'Start', type: 'segmented', options: END_STYLES }, { key: 'endStyle', label: 'End', type: 'segmented', options: END_STYLES }] },
     { key: 'label', label: 'Length label', type: 'text' },
-    { key: 'labelSide', label: 'Label side', type: 'segmented', options: [['left', 'Left / above'], ['right', 'Right / below']] },
     { key: 'midArrow', label: 'Arrow in the middle (vector)', type: 'toggle' },
     COUNT('Equal-length ticks', 'ticks'), COUNT('Parallel arrows', 'parallels'),
     { key: 'extend', label: 'Extend past ends (cm)', type: 'slider', min: 0, max: 3, step: 0.1 },
@@ -129,7 +128,6 @@ registerType({
   partFields: (o, part) => ({
     line: [{ type: 'row', label: 'Ends', fields: [{ key: 'startStyle', label: 'Start', type: 'segmented', options: END_STYLES }, { key: 'endStyle', label: 'End', type: 'segmented', options: END_STYLES }] },
       { key: 'midArrow', label: 'Arrow in the middle (vector)', type: 'toggle' }, COUNT('Equal-length ticks', 'ticks'), COUNT('Parallel arrows', 'parallels'), { key: 'label', label: 'Length label', type: 'text' }],
-    label: [{ key: 'labelSide', label: 'Side', type: 'segmented', options: [['left', 'Left / above'], ['right', 'Right / below']] }],
     end1: [{ key: 'startStyle', label: 'Start style', type: 'segmented', options: END_STYLES }, { key: 'label1', label: 'Label', type: 'text' }],
     end2: [{ key: 'endStyle', label: 'End style', type: 'segmented', options: END_STYLES }, { key: 'label2', label: 'Label', type: 'text' }],
   }[part] || []),
@@ -178,8 +176,14 @@ registerType({
   },
   fields: [
     { key: 'closed', label: 'Closed shape', type: 'toggle' },
-    { key: 'showLabels', label: 'Vertex labels', type: 'toggle' },
+    { type: 'heading', label: 'Show on every corner / side (each can still be set separately)' },
+    { key: 'showLabels', label: 'Vertex labels (A, B, C …)', type: 'toggle' },
+    { key: 'sideLabels', label: 'Side lengths', type: 'segmented', options: [['none', 'Hide all'], ['typed', 'As typed'], ['all', 'Show all (measured)']], fallback: 'typed', help: '"Show all" writes the measured length (in cm) on any side without its own label.' },
+    { key: 'angleMode', label: 'Angles', type: 'segmented', options: [['none', 'Hide all'], ['typed', 'As set'], ['all', 'Mark all (measured)']], fallback: 'typed', help: '"Mark all" adds an arc and the size of every angle that has no mark or label of its own.' },
+    { key: 'showMarks', label: 'Equal-length ticks and parallel arrows', type: 'toggle', fallback: true },
     { key: 'showDots', label: 'Dots at vertices', type: 'toggle' },
+    { key: 'dotSize', label: 'Dot size', type: 'slider', min: 0.5, max: 5, step: 0.25, fallback: 2, show: (o) => o.showDots || o.vertices.some((v) => v.dot) },
+    { type: 'heading', label: 'Angles' },
     { key: 'markRadius', label: 'Angle arc size', type: 'slider', min: 0.2, max: 1.5, step: 0.05 },
     { key: 'angleLabelGap', label: 'Angle label distance', type: 'slider', min: 0, max: 1.5, step: 0.05, fallback: 0.12 },
   ],
@@ -202,8 +206,10 @@ registerType({
     for (let i = 0; i < sides; i++) {
       const a = pts[i], b = pts[(i + 1) % n], V = o.vertices[i];
       out.push({ k: 'path', pts: [a, b], ...st, arrowable: true, part: `side${i}` });
-      out.push(...tickMarks(a, b, V.ticks, st, 0.12, `side${i}`), ...parallelMarks(a, b, V.arrows, st, 0.12, `side${i}`));
-      out.push(sideLabel(a, b, V.side, ccw ? -1 : 1, t, 0.12, `sl${i}`));
+      if (o.showMarks !== false) out.push(...tickMarks(a, b, V.ticks, st, 0.12, `side${i}`), ...parallelMarks(a, b, V.arrows, st, 0.12, `side${i}`));
+      const sideMode = o.sideLabels ?? (o.showSideLabels === false ? 'none' : 'typed');
+      const sideText = V.side || (sideMode === 'all' ? `${fmtNum(dist(a, b), 2)} cm` : '');
+      if (sideMode !== 'none') out.push(sideLabel(a, b, sideText, ccw ? -1 : 1, t, 0.12, `sl${i}`));
     }
     for (let i = 0; i < n; i++) {
       const v = pts[i], V = o.vertices[i];
@@ -213,13 +219,17 @@ registerType({
       if (hasPrev && hasNext) {
         const an = angDeg(sub(next, v)), ap = angDeg(sub(prev, v));
         [a0, a1] = ccw ? [an, ap] : [ap, an];
-        out.push(...angleMarker(v, a0, a1, { mark: V.mark, r: V.r ?? o.markRadius, label: V.angleLabel, labelGap: V.gap ?? o.angleLabelGap ?? 0.12, stroke: st, text: t, fill: o.fill, shade: V.shade ? { fill: o.angleShade || STYLE_DEFAULTS.fill, fillOpacity: 0.45 } : null, part: `ang${i}`, labelPart: `al${i}` }));
+        const angMode = o.angleMode ?? (o.showAngles === false ? 'none' : 'typed');
+        const size = norm360(a1 - a0), auto = angMode === 'all' && (!V.mark || V.mark === 'none') && !V.angleLabel;
+        const mark = auto ? (Math.abs(size - 90) < 0.05 ? 'right' : 'arc') : V.mark;
+        const angLabel = V.angleLabel || (angMode === 'all' && !(Math.abs(size - 90) < 0.05 && auto) ? `$${fmtNum(size, 1)}^\\circ$` : '');
+        if (angMode !== 'none') out.push(...angleMarker(v, a0, a1, { mark, r: V.r ?? o.markRadius, label: angLabel, labelGap: V.gap ?? o.angleLabelGap ?? 0.12, stroke: st, text: t, fill: o.fill, shade: V.shade ? { fill: o.angleShade || STYLE_DEFAULTS.fill, fillOpacity: 0.45 } : null, part: `ang${i}`, labelPart: `al${i}` }));
       }
       if (o.showLabels && V.label) {
         const dir = hasPrev && hasNext ? dirDeg(a0 + norm360(a1 - a0) / 2 + 180) : norm(sub(v, hasNext ? next : prev));
-        out.push({ k: 'text', p: labelOffset(v, dir, V.label, t.size, 0.12), text: V.label, ...t, part: `vl${i}` });
+        out.push({ k: 'text', p: labelOffset(v, dir, V.label, t.size, 0.12 + ((t.bg || t.border) ? 0.13 : 0)), text: V.label, ...t, part: `vl${i}`, away: norm(dir) });
       }
-      if (V.dot ?? o.showDots) out.push({ k: 'dot', p: v, color: o.color, part: `v${i}` });
+      if (V.dot ?? o.showDots) out.push({ k: 'dot', p: v, r: o.dotSize ?? 2, color: o.color, part: `v${i}` });
       out.push({ k: 'hit', p: v, r: 0.12, part: `v${i}` });
     }
     return out;
@@ -611,14 +621,10 @@ registerType({
 // ------------------------------------------------------------------ TEXT
 registerType({
   type: 'text', label: 'Text',
-  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, font: 'serif', bg: 'none', border: 'none', ...textDefaults }),
+  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, italic: false, font: '', bg: 'none', border: 'none', ...textDefaults }),
   fields: [
     { key: 'text', label: 'Text (use $...$ for maths, e.g. $x^2$)', type: 'textarea', rows: 2 },
-    { key: 'font', label: 'Font', type: 'segmented', options: FONT_OPTIONS },
-    { key: 'bg', label: 'Background', type: 'color' },
-    { key: 'border', label: 'Box outline', type: 'color' },
     { key: 'rotate', label: 'Rotate (°)', type: 'slider', min: -180, max: 180, step: 5 },
-    { key: 'anchor', label: 'Anchor', type: 'select', options: [['center', 'Centre'], ['west', 'Left edge'], ['east', 'Right edge'], ['north', 'Top'], ['south', 'Bottom']] },
   ],
   render: (o) => [{ k: 'text', p: [o.x, o.y], text: o.text, anchor: o.anchor, rotate: o.rotate, bold: o.bold, ...T(o), part: 'text' }],
   partName: () => 'Text',
@@ -660,7 +666,7 @@ registerType({
 
 // ------------------------------------------------------------------ SQUARED / DOTTED PAPER
 registerType({
-  type: 'grid', label: 'Squared paper',
+  type: 'grid', label: 'Grid',
   defaults: (a) => ({ x: at(a)[0] - 4, y: at(a)[1] - 3, cols: 8, rows: 6, cell: 1, style: 'squares', minorDiv: 0, color: STYLE_DEFAULTS.grid, lw: 0.4, dash: 'solid' }),
   fields: [
     { key: 'style', label: 'Style', type: 'segmented', options: [['squares', 'Squares'], ['graph', 'Graph paper'], ['dots', 'Dots'], ['isometric', 'Isometric']] },
@@ -717,8 +723,9 @@ const free = (pk) => slot(pk.w[0], pk.w[1]);
 
 const TOOLS = [
   {
-    label: 'Point', icon: '•', steps: ['place'], hint: ['Click to place a point'],
-    make: ([a], api) => api.create('point', { x: a.w[0], y: a.w[1], label: api.nextLetter() }),
+    label: 'Point', icon: '•', steps: ['ptg'], hint: ['Click to place a point – on a set of axes it snaps to the grid, graphs and where they cross (hold Shift to place it freely)'],
+    // on a set of axes the point belongs to the graph (graph coordinates); elsewhere it is a free point
+    make: ([a], api) => (a.kind === 'g' ? api.create('gpoint', { axesId: a.axesId, x: a.g[0], y: a.g[1], label: api.nextLetter() }) : api.create('point', { x: a.w[0], y: a.w[1], label: api.nextLetter() })),
   },
   {
     label: 'Midpoint', icon: '⊷', steps: ['pt', 'pt'], hint: ['Click the first point', 'Click the second point'],
@@ -818,7 +825,7 @@ const TOOLS = [
     make: ([a], api) => api.create('north', { x: a.w[0], y: a.w[1] }),
   },
   {
-    label: 'Squared paper', icon: '▦', steps: ['place', 'place'], hint: ['Click one corner', 'Click the opposite corner'],
+    label: 'Grid', icon: '▦', steps: ['place', 'place'], hint: ['Click one corner', 'Click the opposite corner'],
     make: ([a, b], api) => {
       const cols = Math.round(Math.abs(b.w[0] - a.w[0])), rows = Math.round(Math.abs(b.w[1] - a.w[1]));
       if (!cols || !rows) return null;
@@ -833,15 +840,19 @@ const preset = (label, icon, args) => ({ label, icon, steps: ['place'], hint: [`
 const poly = (pts, extra = {}, vextra = []) => ({ type: 'polygon', props: { vertices: pts.map((p, i) => vertex(p, i, vextra[i] || {})), ...extra } });
 const seg = (a, b, extra = {}) => ({ type: 'segment', props: { p1: slot(...a), p2: slot(...b), ...extra } });
 
+// Basic: everything you construct by clicking (points, lines, angles, text, grid ...)
+registerModule({ id: 'basic', name: 'Basic', icon: '·', tools: TOOLS, templates: [] });
+
 registerModule({
   id: 'shapes', name: 'Shapes', icon: '△',
-  tools: TOOLS,
+  tools: [],
   presets: [
     preset('Triangle', '△', {}), preset('Right-angled triangle', '◺', { preset: 'right' }), preset('Isosceles triangle', '⏶', { preset: 'isosceles' }),
     preset('Rectangle', '▭', { preset: 'rectangle' }), preset('Square', '□', { preset: 'square' }), preset('Parallelogram', '▱', { preset: 'parallelogram' }),
     preset('Trapezium', '⏢', { preset: 'trapezium' }), preset('Kite', '◇', { preset: 'kite' }), preset('Rhombus', '⬦', { preset: 'rhombus' }),
-    preset('Pentagon', '⬠', { preset: 'regular', n: 5 }), preset('Hexagon', '⬡', { preset: 'regular', n: 6 }), preset('Octagon', '⯃', { preset: 'regular', n: 8 }),
+    preset('Pentagon', '⬠', { preset: 'regular', n: 5 }), preset('Hexagon', '⬡', { preset: 'regular', n: 6 }), preset('Octagon', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/></svg>', { preset: 'regular', n: 8 }),
     preset('L-shape', '⅃', { preset: 'lshape' }),
+    { ...TOOLS.find((t) => t.label === 'Regular polygon'), label: 'Regular polygon (any sides)' },
   ],
   templates: [
     { name: 'Pythagoras', build: () => [poly([[0, 0], [4, 0], [0, 3]], {}, [{ mark: 'right', side: '8 cm' }, { side: '$x$' }, { side: '6 cm' }])] },

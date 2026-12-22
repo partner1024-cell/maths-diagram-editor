@@ -21,14 +21,16 @@ export function instantiateTemplate(tpl, at = null) {
     return v;
   };
   objs.forEach((o) => { for (const k of Object.keys(o)) if (k !== 'id') o[k] = fix(o[k]); });
-  if (at) {
-    // centre the template on `at` (rounded to half-centimetres so it stays on the grid)
-    const ctx = makeContext(objs);
-    const [x0, y0, x1, y1] = primsBBox(objs.flatMap((o) => renderObject(o, ctx)));
-    if (isFinite(x0)) {
-      const dx = Math.round((at[0] - (x0 + x1) / 2) * 2) / 2, dy = Math.round((at[1] - (y0 + y1) / 2) * 2) / 2;
-      objs.forEach((o) => { const def = TYPES[o.type]; if (def.space !== 'graph' && def.translate) def.translate(o, dx, dy); });
-    }
-  }
+  if (at) centreObjects(objs, at);
+  return objs;
+}
+
+/** Move objects so their drawing is centred on `at`, by whole centimetres (so they stay on the dot grid). */
+export function centreObjects(objs, at) {
+  const ctx = makeContext(objs);
+  const [x0, y0, x1, y1] = primsBBox(objs.flatMap((o) => renderObject(o, ctx)));
+  if (!isFinite(x0)) return objs;
+  const dx = Math.round(at[0] - (x0 + x1) / 2), dy = Math.round(at[1] - (y0 + y1) / 2);
+  objs.forEach((o) => { const def = TYPES[o.type]; if (def.space !== 'graph' && def.translate) def.translate(o, dx, dy); });
   return objs;
 }
