@@ -2,7 +2,7 @@
 import { TYPES } from './registry.js';
 import { makeContext, detachRefs } from './scene.js';
 
-export const DEFAULT_PALETTE = ['#000000', '#ffffff', '#e02424', '#1c64f2', '#f5c400', '#0e9f6e'];
+export const DEFAULT_PALETTE = ['#000000', '#808080', '#e02424', '#1c64f2', '#f5c400', '#0e9f6e'];
 
 /** Ready-made colour themes: palette + canvas background + default colours for new objects. */
 export const PALETTE_THEMES = [
@@ -10,7 +10,7 @@ export const PALETTE_THEMES = [
   { name: 'Exam (black & white)', palette: ['#000000', '#404040', '#7f7f7f', '#bfbfbf', '#e5e5e5', '#ffffff'], background: '#ffffff', line: '#000000', fill: '#bfbfbf', text: '#000000' },
   { name: 'Colour-blind safe', palette: ['#000000', '#e69f00', '#56b4e9', '#009e73', '#f0e442', '#0072b2', '#d55e00', '#cc79a7', '#ffffff'], background: '#ffffff', line: '#000000', fill: '#56b4e9', text: '#000000' },
   { name: 'Warm classroom', palette: ['#2d3142', '#e76f51', '#f4a261', '#e9c46a', '#2a9d8f', '#8ab17d', '#a8dadc', '#fffdf7'], background: '#fffdf7', line: '#2d3142', fill: '#a8dadc', text: '#2d3142' },
-  { name: 'Night (3Blue1Brown style)', palette: ['#ffffff', '#58c4dd', '#83c167', '#ffff00', '#fc6255', '#9a72ac', '#f0ac5f', '#5cd0b3', '#888888', '#111111'], background: '#111111', line: '#ffffff', fill: '#58c4dd', text: '#ffffff', dark: true },
+  { name: 'Night', palette: ['#ffffff', '#58c4dd', '#83c167', '#ffff00', '#fc6255', '#9a72ac', '#f0ac5f', '#5cd0b3', '#888888', '#111111'], background: '#111111', line: '#ffffff', fill: '#58c4dd', text: '#ffffff', dark: true },
 ];
 // ---------- recolouring ----------
 function hsl(hex) {

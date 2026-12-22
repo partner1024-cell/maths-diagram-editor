@@ -8,31 +8,37 @@ const at = (a) => a?.at ?? [0, 0];
 const numLabel = (v) => (v < 0 ? `$${fmtNum(v, 4)}$` : fmtNum(v, 4));
 
 // ------------------------------------------------------------------ NUMBER LINE
+const CIRCLE = [['open', '○ <'], ['closed', '● ≤']];
+const val = (v) => (v === '' || v == null || !isFinite(+v) ? null : +v);
+function nlMigrate(o) {
+  if (!o.ineqs) {
+    o.ineqs = (o.left !== '' && o.left != null) || (o.right !== '' && o.right != null)
+      ? [{ left: o.left ?? '', leftType: o.leftType || 'open', right: o.right ?? '', rightType: o.rightType || 'closed', height: o.ineqHeight ?? 0.45, colour: o.ineqColour || '#c0392b' }]
+      : [];
+  }
+  delete o.left; delete o.right; delete o.leftType; delete o.rightType; delete o.ineqHeight; delete o.ineqColour;
+}
 registerType({
   type: 'numberline', label: 'Number line',
   defaults: (a) => ({
-    x: at(a)[0] - 4, y: at(a)[1], length: 8, min: -5, max: 5, step: 1, labelEvery: 1, minorDiv: 1, arrows: true,
-    left: a?.left ?? '', leftType: 'open', right: a?.right ?? '', rightType: 'closed', ineqColour: '#c0392b', ineqHeight: 0.45,
+    x: at(a)[0] - 4, y: at(a)[1], length: 8, min: -5, max: 5, step: 1, labelEvery: 1, minorDiv: 1, arrows: true, ineqs: [],
     ...strokeDefaults, ...textDefaults, fontSize: 'small',
   }),
+  migrate: nlMigrate,
   fields: [
-    ...posFields('x', 'y', 'Left end'),
-    { key: 'length', label: 'Length (cm)', type: 'number', step: 0.5, min: 1 },
+    {
+      type: 'table', key: 'ineqs', label: 'Inequalities (leave a value blank for an arrow to infinity)', addLabel: '+ Add inequality', min: 0,
+      newRow: (x) => ({ left: String(x.min + (x.max - x.min) * 0.3), leftType: 'open', right: '', rightType: 'closed', height: 0.45 + 0.35 * x.ineqs.length, colour: '#c0392b' }),
+      columns: [{ key: 'left', label: 'From', type: 'text' }, { key: 'leftType', label: '', type: 'select', options: CIRCLE }, { key: 'right', label: 'To', type: 'text' }, { key: 'rightType', label: '', type: 'select', options: CIRCLE }, { key: 'colour', label: 'Colour', type: 'colour' }],
+    },
     { type: 'row', label: 'Scale', fields: [{ key: 'min', label: 'Min', type: 'number' }, { key: 'max', label: 'Max', type: 'number' }, { key: 'step', label: 'Step', type: 'number', min: 0 }] },
-    { key: 'labelEvery', label: 'Number every n ticks (0 = none)', type: 'number', min: 0, step: 1 },
-    { key: 'minorDiv', label: 'Minor ticks per step', type: 'number', min: 1, step: 1 },
-    { key: 'arrows', label: 'Arrow heads', type: 'checkbox' },
-    { type: 'heading', label: 'Inequality (leave a value blank for an arrow to infinity; both blank = none)' },
-    { type: 'row', label: 'Left end', fields: [{ key: 'left', label: 'Value', type: 'text' }, { key: 'leftType', label: 'Circle', type: 'select', options: [['open', 'Open (<)'], ['closed', 'Closed (≤)']] }] },
-    { type: 'row', label: 'Right end', fields: [{ key: 'right', label: 'Value', type: 'text' }, { key: 'rightType', label: 'Circle', type: 'select', options: [['open', 'Open (<)'], ['closed', 'Closed (≤)']] }] },
-    { key: 'ineqColour', label: 'Inequality colour', type: 'color' },
-    { key: 'ineqHeight', label: 'Height above line (cm)', type: 'number', step: 0.05 },
-    ...strokeFields(), ...textFields(),
+    { key: 'labelEvery', label: 'Number every n ticks (0 = none)', type: 'stepper', min: 0, max: 10 },
+    { key: 'minorDiv', label: 'Minor ticks per step', type: 'stepper', min: 1, max: 10 },
+    { key: 'arrows', label: 'Arrow heads', type: 'toggle' },
   ],
+  frame(o) { const u = o.length / ((o.max - o.min) || 1); return { u, X: (v) => o.x + (v - o.min) * u, V: (x) => o.min + (x - o.x) / u, ext: o.arrows ? 0.4 : 0 }; },
   render(o) {
-    const out = [], t = T(o), st = S(o);
-    const X = (v) => o.x + ((v - o.min) / ((o.max - o.min) || 1)) * o.length;
-    const ext = o.arrows ? 0.4 : 0;
+    const out = [], t = T(o), st = S(o), { X, ext } = this.frame(o);
     out.push({ k: 'path', pts: [[o.x - ext, o.y], [o.x + o.length + ext, o.y]], ...st, arrow: o.arrows ? 'both' : 'none', arrowable: true, part: 'line' });
     const nT = Math.round((o.max - o.min) / o.step);
     if (o.step > 0 && nT <= 200) {
@@ -42,18 +48,35 @@ registerType({
         if (major && o.labelEvery > 0 && (i / o.minorDiv) % o.labelEvery === 0) out.push({ k: 'text', p: [X(v), o.y - 0.22], text: numLabel(+v.toFixed(10)), anchor: 'north', ...t, part: 'nums' });
       }
     }
-    const L = o.left === '' ? null : +o.left, R = o.right === '' ? null : +o.right;
-    if (L != null || R != null) {
-      const h = o.y + o.ineqHeight, ic = { color: o.ineqColour, lw: 1.2, part: 'ineq' };
-      const xL = L != null ? X(L) : o.x - ext, xR = R != null ? X(R) : o.x + o.length + ext;
-      const r = 0.09;
+    o.ineqs.forEach((q, n) => {
+      const L = val(q.left), R = val(q.right);
+      if (L == null && R == null) return;
+      const h = o.y + (q.height ?? 0.45), ic = { color: q.colour || '#c0392b', lw: 1.2, part: `ineq${n}` };
+      const xL = L != null ? X(L) : o.x - ext, xR = R != null ? X(R) : o.x + o.length + ext, r = 0.09;
       out.push({ k: 'path', pts: [[L != null ? xL + r : xL, h], [R != null ? xR - r : xR, h]], ...ic, arrow: L == null ? 'start' : R == null ? 'end' : 'none' });
-      if (L != null) { out.push({ k: 'path', pts: [[xL, o.y], [xL, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xL, h], r: 2.6, color: o.ineqColour, open: o.leftType === 'open', part: 'ineq' }); }
-      if (R != null) { out.push({ k: 'path', pts: [[xR, o.y], [xR, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xR, h], r: 2.6, color: o.ineqColour, open: o.rightType === 'open', part: 'ineq' }); }
-    }
+      if (L != null) { out.push({ k: 'path', pts: [[xL, o.y], [xL, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xL, h], r: 2.6, color: ic.color, open: q.leftType === 'open', part: ic.part }); }
+      if (R != null) { out.push({ k: 'path', pts: [[xR, o.y], [xR, h - r]], ...ic, lw: 0.6 }); out.push({ k: 'dot', p: [xR, h], r: 2.6, color: ic.color, open: q.rightType === 'open', part: ic.part }); }
+    });
     return out;
   },
-  handles: (o) => [{ p: [o.x + o.length, o.y], set: (o2, [x]) => { o2.length = Math.max(1, x - o2.x); } }],
+  // ends of the line change its range; each inequality's ends can be dragged sideways (value) and up/down (height)
+  handles(o) {
+    const F = this.frame(o), fine = o.step / Math.max(1, o.minorDiv);
+    const fit = (v, m) => (m?.shift ? Math.round(v * 100) / 100 : Math.round(v / fine) * fine);
+    const hs = [
+      { p: [o.x, o.y], free: true, set: (o2, p, m) => { const v = Math.min(Math.round(F.V(p[0]) / o.step) * o.step, o.max - o.step); o2.x = +(o.x + (v - o.min) * F.u).toFixed(4); o2.length = +((o.max - v) * F.u).toFixed(4); o2.min = +v.toFixed(6); } },
+      { p: [o.x + o.length, o.y], free: true, set: (o2, p) => { const v = Math.max(Math.round(F.V(p[0]) / o.step) * o.step, o.min + o.step); o2.length = +((v - o.min) * F.u).toFixed(4); o2.max = +v.toFixed(6); } },
+    ];
+    o.ineqs.forEach((q, n) => {
+      const h = o.y + (q.height ?? 0.45);
+      const height = (p, m) => Math.max(0.25, m?.shift ? Math.round((p[1] - o.y) * 100) / 100 : Math.round((p[1] - o.y) * 20) / 20);
+      [['left', o.x - F.ext], ['right', o.x + o.length + F.ext]].forEach(([side, xInf]) => {
+        const v = val(q[side]);
+        hs.push({ p: [v != null ? F.X(v) : xInf, h], free: true, data: true, set: (o2, p, m) => { o2.ineqs[n].height = height(p, m); if (v != null) o2.ineqs[n][side] = String(+fit(F.V(p[0]), m).toFixed(6)); } });
+      });
+    });
+    return hs;
+  },
 });
 
 // ------------------------------------------------------------------ VENN DIAGRAM
@@ -128,62 +151,107 @@ registerType({
 });
 
 // ------------------------------------------------------------------ TREE DIAGRAM
+const fracOf = (t) => { const m = /^\s*(-?\d+)\s*\/\s*(\d+)\s*$/.exec(String(t ?? '')); return m ? `$\\frac{${m[1]}}{${m[2]}}$` : t; };
+function treeMigrate(o) {
+  if (!o.stages || !Array.isArray(o.stages)) {
+    const n = +o.stages || 2, st = [];
+    for (let s = 1; s <= n; s++) {
+      const names = parseList(o[`outcomes${s}`] ?? '').filter(Boolean);
+      const probLines = String(o[`probs${s}`] ?? '').split('\n').map((l) => parseList(l));
+      const paths = st.reduce((k, x) => k * Math.max(1, x.rows.length), 1);
+      st.push({ rows: names.map((name, j) => ({ name, p: Array.from({ length: paths }, (_, i) => (probLines[Math.min(i, probLines.length - 1)] || [])[j] ?? '') })) });
+    }
+    o.stages = st.length ? st : [{ rows: [{ name: 'Outcome 1', p: [''] }, { name: 'Outcome 2', p: [''] }] }];
+    if (o.branch) o.lens = o.stages.map(() => o.branch);
+  }
+  for (let s = 1; s <= 3; s++) { delete o[`outcomes${s}`]; delete o[`probs${s}`]; }
+  delete o.branch; delete o.spread;
+  o.lens ??= []; o.gaps ??= []; o.spreads ??= [];
+}
+/** Labels for the paths leading into a stage, e.g. ['Red', 'Blue'] or ['Red, Red', 'Red, Blue', ...] */
+function treePaths(o, s) {
+  let paths = [''];
+  for (let t = 0; t < s; t++) paths = paths.flatMap((p) => o.stages[t].rows.map((r) => (p ? `${p}, ${r.name}` : r.name)));
+  return paths;
+}
+function treeLayout(o) {
+  const ks = o.stages.map((st) => Math.max(1, st.rows.length));
+  const lens = ks.map((_, s) => +(o.lens[s] ?? 2.8));
+  const gaps = ks.map((_, s) => (s === 0 ? 0 : +(o.gaps[s] ?? 0.9)));
+  const spreads = ks.map((_, s) => +(o.spreads[s] ?? Math.max(1.1, 1.1 * ks.slice(s + 1).reduce((a, b) => a * b, 1))));
+  return { ks, lens, gaps, spreads };
+}
 registerType({
   type: 'tree', label: 'Tree diagram',
   defaults: (a) => ({
-    x: at(a)[0] - 4, y: at(a)[1], stages: 2, branch: 2.8, spread: 2.6,
-    outcomes1: 'Outcome 1, Outcome 2', probs1: '', outcomes2: 'Outcome 1, Outcome 2', probs2: '',
-    outcomes3: 'Red, Blue', probs3: '', showResults: false, labelsAbove: true, ...strokeDefaults, ...textDefaults, fontSize: 'small', lw: 0.6,
+    x: at(a)[0] - 4, y: at(a)[1], stages: [
+      { rows: [{ name: 'Outcome 1', p: [''] }, { name: 'Outcome 2', p: [''] }] },
+      { rows: [{ name: 'Outcome 1', p: ['', ''] }, { name: 'Outcome 2', p: ['', ''] }] },
+    ],
+    lens: [], gaps: [], spreads: [], showResults: false, ...strokeDefaults, ...textDefaults, fontSize: 'small', lw: 0.6,
   }),
+  migrate: treeMigrate,
   fields: (o) => [
-    ...posFields('x', 'y', 'Start point'),
-    { key: 'stages', label: 'Stages', type: 'select', options: [[1, '1'], [2, '2'], [3, '3']], numeric: true },
-    { type: 'row', label: 'Size (cm)', fields: [{ key: 'branch', label: 'Branch length', type: 'number', step: 0.1 }, { key: 'spread', label: 'Height', type: 'number', step: 0.1 }] },
-    { type: 'heading', label: 'Stage 1' },
-    { key: 'outcomes1', label: 'Outcomes (comma separated)', type: 'text' },
-    { key: 'probs1', label: 'Probabilities (blank = gap for pupils)', type: 'text' },
-    ...(o.stages >= 2 ? [{ type: 'heading', label: 'Stage 2' }, { key: 'outcomes2', label: 'Outcomes', type: 'text' },
-      { key: 'probs2', label: 'Probabilities – one line per stage-1 branch (or one line used for all)', type: 'textarea', rows: 3 }] : []),
-    ...(o.stages >= 3 ? [{ type: 'heading', label: 'Stage 3' }, { key: 'outcomes3', label: 'Outcomes', type: 'text' },
-      { key: 'probs3', label: 'Probabilities – one line per stage-2 branch (or one for all)', type: 'textarea', rows: 3 }] : []),
-    { key: 'showResults', label: 'Show combined outcomes column', type: 'checkbox' },
-    ...strokeFields('Branches'), ...textFields(),
+    ...o.stages.map((st, s) => {
+      const paths = treePaths(o, s);
+      return {
+        type: 'table', key: `stages.${s}.rows`, label: `Stage ${s + 1}`, addLabel: '+ Add outcome', min: 1,
+        newRow: () => ({ name: `Outcome ${st.rows.length + 1}`, p: paths.map(() => '') }),
+        columns: [{ key: 'name', label: 'Outcome', type: 'text' }, ...paths.map((pa, i) => ({ key: `p.${i}`, label: s === 0 ? 'Probability' : `P(… after ${pa})`, type: 'text' }))],
+      };
+    }),
+    { type: 'button', label: '+ Add a stage', action: (x) => { if (x.stages.length < 3) { const last = x.stages[x.stages.length - 1]; const paths = treePaths(x, x.stages.length).length; x.stages.push({ rows: last.rows.map((r) => ({ name: r.name, p: Array(paths).fill('') })) }); } } },
+    { type: 'button', label: '− Remove the last stage', action: (x) => { if (x.stages.length > 1) x.stages.pop(); } },
+    { key: 'showResults', label: 'Show the combined outcomes at the end', type: 'toggle' },
+    { type: 'button', label: 'Reset the spacing', action: (x) => { x.lens = []; x.gaps = []; x.spreads = []; } },
   ],
+  help: 'Type probabilities like 3/7 – they become fractions automatically.',
   render(o) {
-    const out = [], t = T(o), st = S(o);
-    const stages = [1, 2, 3].slice(0, o.stages).map((s) => ({
-      outcomes: parseList(o[`outcomes${s}`]).filter(Boolean),
-      probs: String(o[`probs${s}`] || '').split('\n').map((l) => parseList(l)),
-    }));
-    if (!stages[0].outcomes.length) return out;
-    const leaves = stages.reduce((n, s) => n * Math.max(1, s.outcomes.length), 1);
-    const H = o.spread * Math.max(1, leaves / 2);
-    const gap = 0.9; // horizontal room for outcome labels
-    const draw = (start, s, i0, prefix, idx, top, bottom) => {
-      if (s >= stages.length) {
+    const out = [], t = T(o), st = S(o), L = treeLayout(o);
+    const draw = (start, s, prefix, pathIndex) => {
+      if (s >= o.stages.length) {
         if (o.showResults) out.push({ k: 'text', p: [start[0] + 0.9, start[1]], text: prefix.join(', '), anchor: 'west', ...t, part: 'results' });
         return;
       }
-      const st0 = stages[s], k = st0.outcomes.length;
-      const probs = st0.probs[Math.min(idx, st0.probs.length - 1)] || [];
-      const h = (bottom - top) / k;
-      st0.outcomes.forEach((name, j) => {
-        const end = [start[0] + (s === 0 ? 0 : gap) + o.branch, top + h * (j + 0.5)];
-        const from = s === 0 ? start : [start[0] + gap, start[1]];
-        const id = `${s}-${idx * k + j}`;
+      const rows = o.stages[s].rows, k = rows.length;
+      const from = [start[0] + L.gaps[s], start[1]];
+      rows.forEach((row, j) => {
+        const end = [from[0] + L.lens[s], start[1] + ((k - 1) / 2 - j) * L.spreads[s]];
+        const id = `${s}-${pathIndex * k + j}`;
         out.push({ k: 'path', pts: [from, end], ...st, arrowable: true, part: `br${id}` });
-        out.push({ k: 'text', p: [end[0] + 0.1, end[1]], text: name, anchor: 'west', ...t, part: `out${id}` });
+        out.push({ k: 'text', p: [end[0] + 0.1, end[1]], text: row.name, anchor: 'west', ...t, part: `out${id}` });
         const d = norm(sub(end, from)), n = perp(d), m = mul(add(from, end), 0.5);
         const side = end[1] >= from[1] ? 1 : -1;
-        const pr = probs[j];
+        const pr = fracOf(row.p?.[pathIndex]);
         if (pr) out.push({ k: 'text', p: labelOffset(m, mul(n, side * (d[0] > 0 ? 1 : -1)), pr, o.fontSize, 0.1), text: pr, ...t, part: `pr${id}` });
-        draw(end, s + 1, i0, [...prefix, name], idx * k + j, top + h * j, top + h * (j + 1));
+        draw([end[0] + 0.55 + 0.12 * String(row.name).length * 0.5, end[1]], s + 1, [...prefix, row.name], pathIndex * k + j);
       });
     };
-    draw([o.x, o.y], 0, 0, [], 0, o.y + H / 2, o.y - H / 2);
+    draw([o.x, o.y], 0, [], 0);
     return out;
   },
-  handles: (o) => [{ p: [o.x + o.branch, o.y], set: (o2, [x]) => { o2.branch = Math.max(0.5, x - o2.x); } }],
+  // per stage: the top branch's end sets the branch length and how far the branches fan out (symmetrically);
+  // the start of each later stage sets the gap after the previous outcomes
+  handles(o) {
+    const L = treeLayout(o), hs = [];
+    let start = [o.x, o.y];
+    o.stages.forEach((stg, s) => {
+      const k = stg.rows.length, from = [start[0] + L.gaps[s], start[1]];
+      const end = [from[0] + L.lens[s], start[1] + ((k - 1) / 2) * L.spreads[s]];
+      const s0 = start;
+      if (s > 0) hs.push({ p: from, free: true, set: (o2, p) => { o2.gaps[s] = Math.max(0.2, Math.round((p[0] - s0[0]) * 10) / 10); } });
+      hs.push({
+        p: end, free: true, data: true,
+        set: (o2, p) => {
+          o2.lens[s] = Math.max(0.5, Math.round((p[0] - from[0]) * 10) / 10);
+          if (k > 1) o2.spreads[s] = Math.max(0.3, Math.round(((2 * (p[1] - s0[1])) / (k - 1)) * 20) / 20);
+        },
+      });
+      const top = stg.rows[0];
+      start = [end[0] + 0.55 + 0.12 * String(top?.name ?? '').length * 0.5, end[1]];
+    });
+    return hs;
+  },
 });
 
 registerModule({
@@ -191,7 +259,7 @@ registerModule({
   tools: [
     {
       label: 'Number line', icon: '↔', steps: ['place', 'place'], hint: ['Click the left end of the number line', 'Click the right end'],
-      make: ([a, b], api) => { const L = Math.abs(b.w[0] - a.w[0]); return L >= 1 ? api.create('numberline', { x: Math.min(a.w[0], b.w[0]), y: a.w[1], length: L, left: '', right: '' }) : null; },
+      make: ([a, b], api) => { const L = Math.abs(b.w[0] - a.w[0]); return L >= 1 ? api.create('numberline', { x: Math.min(a.w[0], b.w[0]), y: a.w[1], length: L }) : null; },
     },
     {
       label: 'Venn diagram (2 sets)', icon: '⚭', steps: ['place', 'place'], hint: ['Click one corner of the universal set box', 'Click the opposite corner'],
@@ -204,29 +272,35 @@ registerModule({
     { label: 'Tree diagram', icon: '⋔', steps: ['place'], hint: ['Click where the tree starts'], make: ([a], api) => api.create('tree', { x: a.w[0], y: a.w[1] }) },
   ],
   templates: [
-    { name: 'Inequality −2 < x ≤ 3', build: () => [{ type: 'numberline', props: { left: '-2', right: '3' } }] },
-    { name: 'Inequality x ≥ 1', build: () => [{ type: 'numberline', props: { left: '1', leftType: 'closed', right: '' } }] },
-    { name: 'Blank number line', build: () => [{ type: 'numberline', props: { left: '', right: '' } }] },
-    { name: 'Decimal number line', build: () => [{ type: 'numberline', props: { min: 0, max: 1, step: 0.1, labelEvery: 1, left: '', right: '', length: 10 } }] },
+    { name: 'Inequality −2 < x ≤ 3', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#c0392b' }] } }] },
+    { name: 'Inequality x ≥ 1', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '1', leftType: 'closed', right: '', rightType: 'closed', height: 0.45, colour: '#c0392b' }] } }] },
+    { name: 'Two inequalities', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-3', leftType: 'closed', right: '2', rightType: 'open', height: 0.45, colour: '#c0392b' }, { left: '0', leftType: 'open', right: '', rightType: 'closed', height: 0.85, colour: '#1c64f2' }] } }] },
+    { name: 'Blank number line', build: () => [{ type: 'numberline', props: {} }] },
+    { name: 'Decimal number line', build: () => [{ type: 'numberline', props: { min: 0, max: 1, step: 0.1, labelEvery: 1, length: 10 } }] },
     { name: 'Venn diagram (2 sets)', build: () => [{ type: 'venn', props: { vA: '12', vB: '9', vAB: '5', vout: '4' } }] },
     { name: 'Venn – shade A ∩ B′', build: () => [{ type: 'venn', props: { shade: ['A'] } }] },
     { name: 'Venn diagram (3 sets)', build: () => [{ type: 'venn', props: { sets: 3, r: 1.6 } }] },
-    { name: 'Tree diagram (without replacement)', build: () => [{ type: 'tree', props: { outcomes1: 'Red, Blue', probs1: '$\\frac{3}{7}$, $\\frac{4}{7}$', outcomes2: 'Red, Blue', probs2: '$\\frac{2}{6}$, $\\frac{4}{6}$\n$\\frac{3}{6}$, $\\frac{3}{6}$' } }] },
-    { name: 'Tree diagram (blanks)', build: () => [{ type: 'tree', props: { probs1: '0.3, ', probs2: '0.6, \n, ', outcomes1: 'Pass, Fail', outcomes2: 'Pass, Fail' } }] },
+    { name: 'Tree diagram (without replacement)', build: () => [{ type: 'tree', props: { stages: 2, outcomes1: 'Red, Blue', probs1: '$\\frac{3}{7}$, $\\frac{4}{7}$', outcomes2: 'Red, Blue', probs2: '$\\frac{2}{6}$, $\\frac{4}{6}$\n$\\frac{3}{6}$, $\\frac{3}{6}$' } }] },
+    { name: 'Tree diagram (blanks)', build: () => [{ type: 'tree', props: { stages: 2, probs1: '0.3, ', probs2: '0.6, \n, ', outcomes1: 'Pass, Fail', outcomes2: 'Pass, Fail' } }] },
     { name: 'Tree diagram (3 coins)', build: () => [{ type: 'tree', props: { stages: 3, outcomes1: 'H, T', outcomes2: 'H, T', outcomes3: 'H, T', probs1: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs2: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs3: '$\\frac{1}{2}$, $\\frac{1}{2}$', branch: 2.2, spread: 1.2, showResults: true } }] },
   ],
 });
 
 // ------------------------------------------------------------------ parts
 Object.assign(TYPES.numberline, {
-  partName: (o, p) => ({ line: 'Line', ticks: 'Tick marks', nums: 'Numbers', ineq: 'Inequality' }[p] || p),
-  partFields: (o, p) => (p === 'ineq' ? [{ type: 'row', label: 'Left end', fields: [{ key: 'left', label: 'Value', type: 'text' }, { key: 'leftType', label: 'Circle', type: 'select', options: [['open', 'Open'], ['closed', 'Closed']] }] },
-    { type: 'row', label: 'Right end', fields: [{ key: 'right', label: 'Value', type: 'text' }, { key: 'rightType', label: 'Circle', type: 'select', options: [['open', 'Open'], ['closed', 'Closed']] }] }] : []),
+  partName: (o, p) => ({ line: 'Line', ticks: 'Tick marks', nums: 'Numbers' }[p] || (p.startsWith('ineq') ? `Inequality ${+p.slice(4) + 1}` : p)),
+  partFields: (o, p) => {
+    const m = /^ineq(\d+)$/.exec(p);
+    if (!m) return [];
+    const k = `ineqs.${m[1]}.`;
+    return [{ type: 'row', label: 'From', fields: [{ key: `${k}left`, label: 'Value (blank = −∞)', type: 'text' }, { key: `${k}leftType`, label: 'Circle', type: 'select', options: CIRCLE }] },
+      { type: 'row', label: 'To', fields: [{ key: `${k}right`, label: 'Value (blank = ∞)', type: 'text' }, { key: `${k}rightType`, label: 'Circle', type: 'select', options: CIRCLE }] }];
+  },
 });
 Object.assign(TYPES.venn, {
   partName: (o, p) => ({ box: 'Universal set box', universe: 'ξ label', shading: 'Shading' }[p] || (p.startsWith('set') ? `Set ${o[`name${p.slice(3)}`] || p.slice(3)}` : p.startsWith('name') ? `Set name ${p.slice(4)}` : `Region ${p.slice(1)}`)),
   textKey: (o, p) => (p === 'universe' ? 'universe' : p.startsWith('name') ? p : /^v/.test(p) ? p : null),
 });
 Object.assign(TYPES.tree, {
-  partName: (o, p) => (p.startsWith('br') ? 'Branch' : p.startsWith('pr') ? 'Probability' : p.startsWith('out') ? 'Outcome' : 'Results'),
+  partName: (o, p) => (p.startsWith('br') ? `Branch ${p.slice(2)}` : p.startsWith('pr') ? `Probability ${p.slice(2)}` : p.startsWith('out') ? `Outcome ${p.slice(3)}` : 'Results'),
 });

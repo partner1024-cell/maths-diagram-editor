@@ -5,7 +5,7 @@
 import { registerType, registerModule } from '../core/registry.js';
 import { add, sub, mul, norm, polar, angDeg, signedArea, dist, norm360, dirDeg, mid } from '../core/geom.js';
 import {
-  strokeDefaults, fillDefaults, textDefaults, S, F, T, slot, slotHandle, shiftSlot, STYLE_DEFAULTS, mapSlot, mapAngle,
+  strokeDefaults, fillDefaults, textDefaults, S, F, T, slot, slotHandle, shiftSlot, STYLE_DEFAULTS, mapSlot, mapAngle, FONT_OPTIONS,
   labelPrim, angleMarker, tickMarks, parallelMarks, sideLabel, midArrow, labelOffset, LABEL_POS, MARK_OPTIONS,
 } from './common.js';
 
@@ -213,7 +213,7 @@ registerType({
       if (hasPrev && hasNext) {
         const an = angDeg(sub(next, v)), ap = angDeg(sub(prev, v));
         [a0, a1] = ccw ? [an, ap] : [ap, an];
-        out.push(...angleMarker(v, a0, a1, { mark: V.mark, r: V.r ?? o.markRadius, label: V.angleLabel, labelGap: V.gap ?? o.angleLabelGap ?? 0.12, stroke: st, text: t, fill: o.fill, part: `ang${i}`, labelPart: `al${i}` }));
+        out.push(...angleMarker(v, a0, a1, { mark: V.mark, r: V.r ?? o.markRadius, label: V.angleLabel, labelGap: V.gap ?? o.angleLabelGap ?? 0.12, stroke: st, text: t, fill: o.fill, shade: V.shade ? { fill: o.angleShade || STYLE_DEFAULTS.fill, fillOpacity: 0.45 } : null, part: `ang${i}`, labelPart: `al${i}` }));
       }
       if (o.showLabels && V.label) {
         const dir = hasPrev && hasNext ? dirDeg(a0 + norm360(a1 - a0) / 2 + 180) : norm(sub(v, hasNext ? next : prev));
@@ -238,8 +238,8 @@ registerType({
     switch (m[1]) {
       case 'side': return [{ key: `${p}side`, label: 'Length label', type: 'text' }, COUNT('Equal-length ticks', `${p}ticks`), COUNT('Parallel arrows', `${p}arrows`)];
       case 'v': return [{ key: `${p}label`, label: 'Label', type: 'text' }, { key: `${p}dot`, label: 'Show dot', type: 'toggle' },
-        { key: `${p}mark`, label: 'Angle mark', type: 'segmented', options: MARK_SEG }, { key: `${p}angleLabel`, label: 'Angle label', type: 'text' }];
-      case 'ang': return [{ key: `${p}mark`, label: 'Mark', type: 'segmented', options: MARK_SEG }, { key: `${p}r`, label: 'Arc size', type: 'slider', min: 0.2, max: 1.5, step: 0.05, fallback: o.markRadius },
+        { key: `${p}mark`, label: 'Angle mark', type: 'segmented', options: MARK_SEG }, { key: `${p}shade`, label: 'Shade the angle', type: 'toggle' }, { key: `${p}angleLabel`, label: 'Angle label', type: 'text' }];
+      case 'ang': return [{ key: `${p}mark`, label: 'Mark', type: 'segmented', options: MARK_SEG }, { key: `${p}shade`, label: 'Shade the angle', type: 'toggle' }, { key: `${p}r`, label: 'Arc size', type: 'slider', min: 0.2, max: 1.5, step: 0.05, fallback: o.markRadius },
         { key: `${p}gap`, label: 'Label distance', type: 'slider', min: 0, max: 1.5, step: 0.05, fallback: o.angleLabelGap ?? 0.12 }, { key: `${p}angleLabel`, label: 'Angle label', type: 'text' }];
       default: return [];
     }
@@ -455,12 +455,13 @@ registerType({
   type: 'angle', label: 'Angle',
   defaults: (a) => ({
     a: slot(at(a)[0] + 2, at(a)[1] - 1), v: slot(at(a)[0] - 1, at(a)[1] - 1), b: slot(at(a)[0] + 0.5, at(a)[1] + 1.5),
-    l1: null, l2: null, which: 0, armA: true, armB: true, reflex: false, mark: 'arc', r: 0.6, labelGap: 0.12, size: null, label: '$x$', ...strokeDefaults, ...textDefaults,
+    l1: null, l2: null, which: 0, armA: true, armB: true, reflex: false, mark: 'arc', r: 0.6, labelGap: 0.12, size: null, label: '$x$', ...strokeDefaults, ...fillDefaults(null, 0), ...textDefaults,
   }),
   migrate(o) { if (o.drawArms !== undefined) { o.armA = o.armB = !!o.drawArms; delete o.drawArms; } },
   fields: (o) => [
     { key: 'size', label: 'Angle (°)', type: 'number', step: 1, show: (x) => x.size != null },
     { key: 'mark', label: 'Mark', type: 'segmented', options: MARK_SEG },
+    { key: 'fillOpacity', label: 'Shading (0 = none)', type: 'slider', min: 0, max: 1, step: 0.05 },
     { key: 'r', label: 'Arc size', type: 'slider', min: 0.2, max: 2, step: 0.05 },
     { key: 'labelGap', label: 'Label distance from the arc', type: 'slider', min: 0, max: 1.5, step: 0.05, fallback: 0.12 },
     { key: 'label', label: 'Label', type: 'text' },
@@ -505,7 +506,7 @@ registerType({
       if (o.armA) out.push({ k: 'path', pts: [g.v, A], ...S(o), arrowable: true, part: 'arms' });
       if (o.armB) out.push({ k: 'path', pts: [g.v, B], ...S(o), arrowable: true, part: 'arms' });
     }
-    out.push(...angleMarker(g.v, g.a0, g.a1, { mark: o.mark, r: o.r, label: o.label, labelGap: o.labelGap ?? 0.12, stroke: S(o), text: T(o), fill: '#9ecae1', part: 'mark', labelPart: 'label' }));
+    out.push(...angleMarker(g.v, g.a0, g.a1, { mark: o.mark, r: o.r, label: o.label, labelGap: o.labelGap ?? 0.12, stroke: S(o), text: T(o), fill: o.fill, shade: { fill: o.fill, fillOpacity: o.fillOpacity }, part: 'mark', labelPart: 'label' }));
     return out;
   },
   partName: (o, part) => ({ mark: 'Angle mark', label: 'Angle label', arms: 'Arms' }[part] || part),
@@ -533,16 +534,94 @@ export function lineAlong(ctx, v, p) {
   return false;
 }
 
+// ------------------------------------------------------------------ PARALLEL / PERPENDICULAR LINE (follows the line it was made from)
+registerType({
+  type: 'parline', label: 'Parallel line',
+  defaults: (a) => ({
+    line: a?.line ?? null, through: slot(at(a)[0], at(a)[1]), kind: a?.kind ?? 'parallel', length: null, anchor: 'centre',
+    rightAngle: true, parallels: 0, label: '', labelSide: 'left', startStyle: 'none', endStyle: 'none', ...strokeDefaults, ...textDefaults,
+  }),
+  fields: (o) => [
+    { key: 'kind', label: 'Line', type: 'segmented', options: [['parallel', '∥ Parallel'], ['perpendicular', '⊥ Perpendicular']] },
+    { key: 'anchor', label: 'The point you clicked is', type: 'segmented', options: [['centre', 'The middle'], ['start', 'The start']] },
+    { key: 'length', label: 'Length (cm, blank = same as the original)', type: 'number', step: 0.5 },
+    { type: 'row', label: 'Ends', fields: [{ key: 'startStyle', label: 'Start', type: 'segmented', options: END_STYLES }, { key: 'endStyle', label: 'End', type: 'segmented', options: END_STYLES }] },
+    { key: 'parallels', label: 'Parallel arrows', type: 'stepper', min: 0, max: 3 },
+    ...(o.kind === 'perpendicular' ? [{ key: 'rightAngle', label: 'Right-angle mark where the lines meet', type: 'toggle' }] : []),
+    { key: 'label', label: 'Label', type: 'text' },
+  ],
+  geo(o, ctx) {
+    const L = ctx.line(o.line);
+    if (!L) return null;
+    let d = norm(sub(L[1], L[0]));
+    if (o.kind === 'perpendicular') d = [-d[1], d[0]];
+    const len = o.length > 0 ? +o.length : dist(L[0], L[1]);
+    const P = ctx.pt(o.through);
+    const a = o.anchor === 'start' ? P : sub(P, mul(d, len / 2)), b = add(a, mul(d, len));
+    return { L, d, P, a, b, len };
+  },
+  isBroken: (o, ctx) => !ctx.line(o.line),
+  points(o, ctx) { const g = this.geo(o, ctx); return g ? { p1: g.a, p2: g.b, through: g.P } : {}; },
+  lines(o, ctx) { const g = this.geo(o, ctx); return g ? { line: [g.a, g.b] } : {}; },
+  slotPathOf: (part) => (part === 'through' ? 'through' : null),
+  render(o, ctx) {
+    const g = this.geo(o, ctx);
+    if (!g) return [];
+    const st = S(o), out = [];
+    const ends = lineEnds(g.a, g.b, o.startStyle, o.endStyle, o.color, o.lw);
+    out.push({ k: 'path', pts: [g.a, g.b], ...st, arrow: ends.arrow, arrowable: true, part: 'line' }, ...ends.prims);
+    out.push(...parallelMarks(g.a, g.b, o.parallels, st, 0.12, 'line'));
+    out.push(sideLabel(g.a, g.b, o.label, o.labelSide === 'right' ? -1 : 1, T(o), 0.12, 'label'));
+    if (o.kind === 'perpendicular' && o.rightAngle) {
+      // right-angle mark where the two lines cross (if they actually meet)
+      const [p, q] = g.L, r = sub(q, p), den = r[0] * g.d[1] - r[1] * g.d[0];
+      if (Math.abs(den) > 1e-9) {
+        const t = ((g.a[0] - p[0]) * g.d[1] - (g.a[1] - p[1]) * g.d[0]) / den;
+        const foot = add(p, mul(r, t));
+        const u = ((foot[0] - g.a[0]) * g.d[0] + (foot[1] - g.a[1]) * g.d[1]) / g.len;
+        if (t > -0.01 && t < 1.01 && u > -0.01 && u < 1.01) {
+          const away = (x, y) => (dist(foot, x) > dist(foot, y) ? norm(sub(x, foot)) : norm(sub(y, foot)));
+          const u1 = away(p, q), u2 = away(g.a, g.b), s0 = 0.22;
+          out.push({ k: 'path', pts: [add(foot, mul(u1, s0)), add(add(foot, mul(u1, s0)), mul(u2, s0)), add(foot, mul(u2, s0))], ...st, dash: 'solid', fixedDash: true, part: 'rightangle' });
+        }
+      }
+    }
+    out.push({ k: 'hit', p: g.P, r: 0.1, part: 'through' });
+    return out;
+  },
+  partName: (o, p) => ({ line: 'Line', label: 'Label', rightangle: 'Right-angle mark', through: 'Point it passes through' }[p] || p),
+  textKey: (o, p) => (p === 'label' ? 'label' : null),
+  handles(o, ctx) {
+    const g = this.geo(o, ctx);
+    if (!g) return [];
+    return [slotHandle(o, 'through', ctx), {
+      p: g.b, free: true,
+      set: (o2, p, m) => {
+        const along = (p[0] - g.a[0]) * g.d[0] + (p[1] - g.a[1]) * g.d[1];
+        let L = o.anchor === 'start' ? along : 2 * ((p[0] - g.P[0]) * g.d[0] + (p[1] - g.P[1]) * g.d[1]);
+        L = m?.shift ? Math.round(L * 100) / 100 : Math.round(L * 2) / 2;
+        o2.length = Math.max(0.5, L);
+      },
+    }];
+  },
+  translate: (o, dx, dy) => shiftSlot(o.through, dx, dy),
+  transform: (o, T0) => mapSlot(o.through, T0),
+});
+
 // ------------------------------------------------------------------ TEXT
 registerType({
   type: 'text', label: 'Text',
-  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, ...textDefaults }),
+  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, font: 'serif', bg: 'none', border: 'none', ...textDefaults }),
   fields: [
     { key: 'text', label: 'Text (use $...$ for maths, e.g. $x^2$)', type: 'textarea', rows: 2 },
+    { key: 'font', label: 'Font', type: 'segmented', options: FONT_OPTIONS },
+    { key: 'bg', label: 'Background', type: 'color' },
+    { key: 'border', label: 'Box outline', type: 'color' },
     { key: 'rotate', label: 'Rotate (°)', type: 'slider', min: -180, max: 180, step: 5 },
     { key: 'anchor', label: 'Anchor', type: 'select', options: [['center', 'Centre'], ['west', 'Left edge'], ['east', 'Right edge'], ['north', 'Top'], ['south', 'Bottom']] },
   ],
   render: (o) => [{ k: 'text', p: [o.x, o.y], text: o.text, anchor: o.anchor, rotate: o.rotate, bold: o.bold, ...T(o), part: 'text' }],
+  partName: () => 'Text',
   textKey: () => 'text',
   handles: () => [],
   transform: (o, T) => { mapSlot(o, T); if (T.rot != null) o.rotate = Math.round(((o.rotate || 0) + T.rot + 540) % 360 - 180); },
@@ -582,32 +661,52 @@ registerType({
 // ------------------------------------------------------------------ SQUARED / DOTTED PAPER
 registerType({
   type: 'grid', label: 'Squared paper',
-  defaults: (a) => ({ x: at(a)[0] - 4, y: at(a)[1] - 3, cols: 8, rows: 6, cell: 1, style: 'squares', color: STYLE_DEFAULTS.grid, lw: 0.4, dash: 'solid' }),
+  defaults: (a) => ({ x: at(a)[0] - 4, y: at(a)[1] - 3, cols: 8, rows: 6, cell: 1, style: 'squares', minorDiv: 0, color: STYLE_DEFAULTS.grid, lw: 0.4, dash: 'solid' }),
   fields: [
+    { key: 'style', label: 'Style', type: 'segmented', options: [['squares', 'Squares'], ['graph', 'Graph paper'], ['dots', 'Dots'], ['isometric', 'Isometric']] },
+    { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.style === 'graph' },
     { type: 'row', label: 'Size', fields: [{ key: 'cols', label: 'Columns', type: 'number', min: 1, step: 1 }, { key: 'rows', label: 'Rows', type: 'number', min: 1, step: 1 }] },
     { key: 'cell', label: 'Square size (cm)', type: 'number', step: 0.1, min: 0.1 },
-    { key: 'style', label: 'Style', type: 'segmented', options: [['squares', 'Squares'], ['dots', 'Dots'], ['isometric', 'Isometric']] },
   ],
   render(o) {
-    const out = [], W = o.cols * o.cell, H = o.rows * o.cell, part = 'grid';
-    out.push({ k: 'hit', pts: [[o.x, o.y], [o.x + W, o.y], [o.x + W, o.y + H], [o.x, o.y + H]], closed: true, area: true, part });
+    const out = [], W = o.cols * o.cell, H = o.rows * o.cell;
+    out.push({ k: 'hit', pts: [[o.x, o.y], [o.x + W, o.y], [o.x + W, o.y + H], [o.x, o.y + H]], closed: true, area: true, part: 'grid' });
     if (o.style === 'dots') {
-      for (let i = 0; i <= o.cols; i++) for (let j = 0; j <= o.rows; j++) out.push({ k: 'dot', p: [o.x + i * o.cell, o.y + j * o.cell], r: 1, color: o.color, part });
+      for (let i = 0; i <= o.cols; i++) for (let j = 0; j <= o.rows; j++) out.push({ k: 'dot', p: [o.x + i * o.cell, o.y + j * o.cell], r: 1, color: o.color, part: 'grid' });
       return out;
     }
     if (o.style === 'isometric') {
       const h = o.cell * Math.sqrt(3) / 2;
       for (let j = 0; j * h <= H + 1e-9; j++) for (let i = 0; i <= o.cols; i++) {
         const xx = o.x + i * o.cell + (j % 2 ? o.cell / 2 : 0);
-        if (xx <= o.x + W + 1e-9) out.push({ k: 'dot', p: [xx, o.y + j * h], r: 1, color: o.color, part });
+        if (xx <= o.x + W + 1e-9) out.push({ k: 'dot', p: [xx, o.y + j * h], r: 1, color: o.color, part: 'grid' });
       }
       return out;
     }
-    for (let i = 0; i <= o.cols; i++) out.push({ k: 'path', pts: [[o.x + i * o.cell, o.y], [o.x + i * o.cell, o.y + H]], ...S(o), part });
-    for (let j = 0; j <= o.rows; j++) out.push({ k: 'path', pts: [[o.x, o.y + j * o.cell], [o.x + W, o.y + j * o.cell]], ...S(o), part });
+    if (o.style === 'graph') {
+      const m = Math.max(2, o.minorDiv || 5), c = o.cell / m;
+      for (let i = 0; i <= o.cols * m; i++) if (i % m) out.push({ k: 'path', pts: [[o.x + i * c, o.y], [o.x + i * c, o.y + H]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
+      for (let j = 0; j <= o.rows * m; j++) if (j % m) out.push({ k: 'path', pts: [[o.x, o.y + j * c], [o.x + W, o.y + j * c]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
+    }
+    for (let i = 0; i <= o.cols; i++) out.push({ k: 'path', pts: [[o.x + i * o.cell, o.y], [o.x + i * o.cell, o.y + H]], ...S(o), part: 'grid' });
+    for (let j = 0; j <= o.rows; j++) out.push({ k: 'path', pts: [[o.x, o.y + j * o.cell], [o.x + W, o.y + j * o.cell]], ...S(o), part: 'grid' });
     return out;
   },
-  handles: (o) => [{ p: [o.x + o.cols * o.cell, o.y + o.rows * o.cell], set: (o2, [x, y]) => { o2.cols = Math.max(1, Math.round((x - o2.x) / o2.cell)); o2.rows = Math.max(1, Math.round((y - o2.y) / o2.cell)); } }],
+  partName: (o, p) => ({ grid: 'Grid lines', minor: 'Minor lines' }[p] || p),
+  // drag any corner to add or remove whole squares on that side
+  handles(o) {
+    const W = o.cols * o.cell, H = o.rows * o.cell, c = o.cell;
+    const corner = (xs, ys) => ({
+      p: [o.x + (xs ? W : 0), o.y + (ys ? H : 0)], free: true,
+      set: (o2, p) => {
+        if (xs) o2.cols = Math.max(1, Math.round((p[0] - o.x) / c));
+        else { const k = Math.min(o.cols - 1, Math.round((p[0] - o.x) / c)); o2.x = +(o.x + k * c).toFixed(4); o2.cols = o.cols - k; }
+        if (ys) o2.rows = Math.max(1, Math.round((p[1] - o.y) / c));
+        else { const k = Math.min(o.rows - 1, Math.round((p[1] - o.y) / c)); o2.y = +(o.y + k * c).toFixed(4); o2.rows = o.rows - k; }
+      },
+    });
+    return [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
+  },
 });
 
 // ------------------------------------------------------------------ TOOLS (click to construct)
@@ -636,6 +735,14 @@ const TOOLS = [
   {
     label: 'Arrow', icon: '→', steps: ['pt', 'pt'], hint: ['Click the start', 'Click the end (arrow head)'],
     make: ([a, b], api) => api.create('segment', { p1: s2(a), p2: s2(b), endStyle: 'arrow' }),
+  },
+  {
+    label: 'Parallel line', icon: '∥', steps: ['line', 'pt'], hint: ['Click the line (or side) to be parallel to', 'Click where the new line goes'],
+    make: ([l, p], api) => (l?.ref && p ? api.create('parline', { line: l.ref, through: p.slot, kind: 'parallel' }) : null),
+  },
+  {
+    label: 'Perpendicular line', icon: '⊥', steps: ['line', 'pt'], hint: ['Click the line (or side) to be perpendicular to', 'Click where the new line goes'],
+    make: ([l, p], api) => (l?.ref && p ? api.create('parline', { line: l.ref, through: p.slot, kind: 'perpendicular' }) : null),
   },
   {
     label: 'Polygon', icon: '⬠', steps: 'poly', hint: ['Click the first vertex', 'Click the next vertex – click the first vertex again (or press Enter) to finish'],

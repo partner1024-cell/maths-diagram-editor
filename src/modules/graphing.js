@@ -60,7 +60,7 @@ registerType({
     { key: 'yLabel', label: 'Label', type: 'text' },
     { type: 'heading', label: 'Appearance' },
     { key: 'grid', label: 'Grid', type: 'select', options: [['none', 'None'], ['major', 'Major lines'], ['minor', 'Major + minor (graph paper)']] },
-    { key: 'minorDiv', label: 'Minor divisions per step', type: 'number', min: 2, step: 1, show: (o) => o.grid === 'minor' },
+    { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, show: (o) => o.grid === 'minor' },
     { key: 'gridColor', label: 'Grid colour', type: 'color' },
     { key: 'axisPos', label: 'Axes cross at', type: 'select', options: [['zero', 'Origin (0, 0)'], ['edge', 'Bottom-left (boxed)']] },
     { key: 'showNumbers', label: 'Show numbers', type: 'checkbox' },
@@ -435,6 +435,11 @@ registerType({
     { key: 'showOrigin', label: 'Show the origin point', type: 'toggle' },
   ],
   frame(o, ctx) { const c = ctx.pt(o.o); return { c, toW: (x, y) => [c[0] + x * o.xscale, c[1] + y * o.yscale] }; },
+  curveFrame(o, ctx) {
+    const c = ctx.pt(o.o), f = tryCompile(o.expr, { degrees: o.degrees });
+    if (!f) return null;
+    return { f, toW: (x, y) => [c[0] + x * o.xscale, c[1] + y * o.yscale], fromW: (wx, wy) => [(wx - c[0]) / o.xscale, (wy - c[1]) / o.yscale], X0: +o.from, X1: +o.to, AX0: +o.from, AX1: +o.to, Y0: +o.ymin, Y1: +o.ymax, snap: 0.1, sx: o.xscale, sy: o.yscale };
+  },
   points(o, ctx) { return { origin: this.frame(o, ctx).c }; },
   slotPathOf: (part) => (part === 'origin' ? 'o' : null),
   render(o, ctx) {
@@ -458,6 +463,91 @@ registerType({
       { p: toW(o.to, fy(o.to)), set: (o2, p) => { o2.to = Math.max(o2.from + 0.1, Math.round(((p[0] - ctx.pt(o2.o)[0]) / o2.xscale) * 10) / 10); } }];
   },
   translate: (o, dx, dy) => shiftSlot(o.o, dx, dy),
+});
+
+
+// ------------------------------------------------------------------ TANGENT / NORMAL to a graph
+function tangentGeo(o, ctx) {
+  const fn = ctx.byId.get(o.fnId);
+  const F = fn && TYPES[fn.type]?.curveFrame?.(fn, ctx);
+  if (!F) return null;
+  const pt = o.pointId ? ctx.byId.get(o.pointId) : null;
+  const x0 = pt ? pt.x : +o.x;
+  const y0 = F.f(x0);
+  if (!isFinite(y0)) return { F, x0, y0, bad: true };
+  const h = 1e-5 * (1 + Math.abs(x0));
+  const m = (F.f(x0 + h) - F.f(x0 - h)) / (2 * h);
+  const slope = o.kind === 'normal' ? (Math.abs(m) < 1e-12 ? Infinity : -1 / m) : m;
+  return { F, x0, y0, m, slope };
+}
+const r2 = (v) => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
+registerType({
+  type: 'tangent', label: 'Tangent',
+  defaults: (a) => ({
+    fnId: a?.fnId ?? null, pointId: a?.pointId ?? null, x: a?.x ?? 1, kind: a?.kind ?? 'tangent', extent: 'full', length: 4,
+    showPoint: true, showEq: false, label: '', labelPos: 'above right', ...strokeDefaults, color: '#c0392b', lw: 1, ...textDefaults,
+  }),
+  fields: (o) => [
+    { key: 'kind', label: 'Line', type: 'segmented', options: [['tangent', 'Tangent'], ['normal', 'Normal']] },
+    ...(o.pointId ? [] : [{ key: 'x', label: 'At x =', type: 'number', step: 0.1 }]),
+    { key: 'extent', label: 'Length', type: 'segmented', options: [['full', 'Across the graph'], ['segment', 'Short line']] },
+    { key: 'length', label: 'Short line length (cm)', type: 'slider', min: 0.5, max: 12, step: 0.5, show: (x) => x.extent === 'segment' },
+    { key: 'showPoint', label: 'Dot where it touches', type: 'toggle' },
+    { key: 'showEq', label: 'Label with its equation', type: 'toggle' },
+    { key: 'labelPos', label: 'Label position', type: 'select', options: LABEL_POS },
+  ],
+  translate: null,
+  isBroken: (o, ctx) => { const fn = ctx.byId.get(o.fnId); return !fn || (o.pointId && !ctx.byId.get(o.pointId)); },
+  ends(o, ctx) {
+    const g = tangentGeo(o, ctx);
+    if (!g || g.bad) return null;
+    const { F, x0, y0, slope } = g;
+    const P = F.toW(x0, y0);
+    if (o.extent === 'segment') {
+      const dir = !isFinite(slope) ? [0, 1] : norm(sub(F.toW(x0 + 1, y0 + slope), P));
+      return { g, P, pts: [[[P[0] - dir[0] * o.length / 2, P[1] - dir[1] * o.length / 2], [P[0] + dir[0] * o.length / 2, P[1] + dir[1] * o.length / 2]]] };
+    }
+    if (!isFinite(slope)) return { g, P, pts: [[F.toW(x0, F.Y0), F.toW(x0, F.Y1)]] };
+    const lines = sampleFunction((x) => y0 + slope * (x - x0), F.AX0, F.AX1, F.Y0, F.Y1, 8);
+    return { g, P, pts: lines.map((l) => [F.toW(...l[0]), F.toW(...l[l.length - 1])]) };
+  },
+  points(o, ctx) { const e = this.ends(o, ctx); return e ? { p: e.P } : {}; },
+  lines(o, ctx) { const e = this.ends(o, ctx); return e?.pts[0] ? { line: e.pts[0] } : {}; },
+  render(o, ctx) {
+    const e = this.ends(o, ctx);
+    if (!e) return [];
+    const out = e.pts.map((pts) => ({ k: 'path', pts, ...S(o), arrowable: true, part: 'line' }));
+    if (o.showPoint) out.push({ k: 'dot', p: e.P, r: 1.8, color: o.color, part: 'point' });
+    out.push({ k: 'hit', p: e.P, r: 0.12, part: 'point' });
+    let text = o.label;
+    if (o.showEq) {
+      const { x0, y0, slope } = e.g;
+      if (!isFinite(slope)) text = `$x = ${r2(x0)}$`;
+      else {
+        const c = r2(y0 - slope * x0), m = r2(slope);
+        const mx = m === 0 ? '' : m === 1 ? 'x' : m === -1 ? '-x' : `${m}x`;
+        text = `$y = ${mx}${c === 0 ? (mx ? '' : '0') : `${mx ? (c > 0 ? ' + ' : ' - ') : (c < 0 ? '-' : '')}${Math.abs(c)}`}$`;
+      }
+    }
+    if (text && e.pts.length) { const end = e.pts[e.pts.length - 1][1]; const l = labelPrim(end, text, o.labelPos, T(o), 0.12, 'label'); if (l) out.push(l); }
+    return out;
+  },
+  partName: (o, p) => ({ line: o.kind === 'normal' ? 'Normal' : 'Tangent', point: 'Point of contact', label: 'Label' }[p] || p),
+  textKey: (o, p) => (p === 'label' && !o.showEq ? 'label' : null),
+  handles(o, ctx) {
+    if (o.pointId) return [];
+    const g = tangentGeo(o, ctx);
+    if (!g || g.bad) return [];
+    return [{
+      p: g.F.toW(g.x0, g.y0), free: true, data: true,
+      set: (o2, p, m) => {
+        const st = m?.shift ? 0.01 : g.F.snap || 0.1;
+        let x = Math.round(g.F.fromW(p[0], p[1])[0] / st) * st;
+        x = Math.max(g.F.X0, Math.min(g.F.X1, x));
+        o2.x = +x.toFixed(6);
+      },
+    }];
+  },
 });
 
 // ------------------------------------------------------------------ MODULE
@@ -491,6 +581,14 @@ registerModule({
     {
       label: 'Function y = f(x)', icon: '∿', steps: ['axes'], hint: ['Click on a set of axes (or anywhere to create new axes)'], focus: 'expr',
       make: ([a], api) => api.create('function', { axesId: a.axesId, expr: 'x^2', label: '' }),
+    },
+    {
+      label: 'Tangent', icon: '⟋', steps: ['curve'], hint: ['Click on a graph where the tangent should touch (or on a point on the graph)'],
+      make: ([c], api) => (c?.fnId ? api.create('tangent', { fnId: c.fnId, pointId: c.pointId ?? null, x: c.x ?? 0, kind: 'tangent', parentId: api.ctx.byId.get(c.fnId)?.axesId }) : null),
+    },
+    {
+      label: 'Normal', icon: '⊾', steps: ['curve'], hint: ['Click on a graph where the normal should meet it (or on a point on the graph)'],
+      make: ([c], api) => (c?.fnId ? api.create('tangent', { fnId: c.fnId, pointId: c.pointId ?? null, x: c.x ?? 0, kind: 'normal', parentId: api.ctx.byId.get(c.fnId)?.axesId }) : null),
     },
     {
       label: 'Point', icon: '•', steps: ['graph'], hint: ['Click on the axes to place a point'],
@@ -563,7 +661,27 @@ function axisRangeHandles(o, part, ctx) {
   ];
 }
 
+/** Drag a corner of the axes to change the x and y ranges in that direction (the scale stays the same). */
+function axesCornerHandles(o, ctx) {
+  const G = ctx.frameOf(o);
+  const ux = o.width / (o.xmax - o.xmin), uy = o.height / (o.ymax - o.ymin);
+  const fit = (v, st, shift) => (shift ? Math.round(v * 100) / 100 : Math.round(v / st) * st);
+  const corner = (xs, ys) => ({
+    p: G.toW(xs === 'min' ? G.X0 : G.X1, ys === 'min' ? G.Y0 : G.Y1), free: true,
+    set: (o2, p, m) => {
+      const g = G.fromW(p[0], p[1]);
+      const vx = fit(g[0] / G.k, o.xstep, m?.shift), vy = fit(g[1], o.ystep, m?.shift);
+      if (xs === 'min') { const v = Math.min(vx, o.xmax - o.xstep); o2.x = +(o.x + (v - o.xmin) * ux).toFixed(4); o2.width = +((o.xmax - v) * ux).toFixed(4); o2.xmin = v; }
+      else { const v = Math.max(vx, o.xmin + o.xstep); o2.width = +((v - o.xmin) * ux).toFixed(4); o2.xmax = v; }
+      if (ys === 'min') { const v = Math.min(vy, o.ymax - o.ystep); o2.y = +(o.y + (v - o.ymin) * uy).toFixed(4); o2.height = +((o.ymax - v) * uy).toFixed(4); o2.ymin = v; }
+      else { const v = Math.max(vy, o.ymin + o.ystep); o2.height = +((v - o.ymin) * uy).toFixed(4); o2.ymax = v; }
+    },
+  });
+  return [corner('min', 'min'), corner('max', 'min'), corner('min', 'max'), corner('max', 'max')];
+}
+
 Object.assign(TYPES.axes, {
+  handles: axesCornerHandles,
   partHandles: axisRangeHandles,
   partName: (o, p) => ({ grid: 'Grid lines', minorgrid: 'Minor grid lines', xaxis: 'x-axis', yaxis: 'y-axis', xnums: 'x-axis numbers', ynums: 'y-axis numbers', xlabel: 'x-axis label', ylabel: 'y-axis label', origin: 'Origin label', area: 'Axes' }[p] || p),
   textKey: (o, p) => ({ xlabel: 'xLabel', ylabel: 'yLabel', origin: 'originLabel' }[p] ?? null),
@@ -581,6 +699,14 @@ TYPES.axes.fields = (o) => [addFn(o.id), ...axFields];
 const fnFields = TYPES.function.fields;
 TYPES.function.fields = (o) => [...fnFields, addFn(o.axesId)];
 Object.assign(TYPES.function, {
+  /** Everything tangents need: f, coordinate mapping, x range and y window. */
+  curveFrame(o, ctx) {
+    const G = ctx.frameOf(o);
+    const f = tryCompile(o.expr, { degrees: o.degrees });
+    if (!G || !f) return null;
+    const ax = ctx.byId.get(o.axesId);
+    return { f, toW: G.toW, fromW: G.fromW, X0: o.from !== '' && isFinite(+o.from) ? Math.max(G.X0, +o.from) : G.X0, X1: o.to !== '' && isFinite(+o.to) ? Math.min(G.X1, +o.to) : G.X1, AX0: G.X0, AX1: G.X1, Y0: G.Y0, Y1: G.Y1, snap: ax?.snapStep || 0.5, sx: G.sx, sy: G.sy };
+  },
   partName: (o, p) => ({ curve: 'Curve', label: 'Curve label' }[p] || p),
   textKey: (o, p) => (p === 'label' ? 'label' : null),
   partFields: (o, p) => (p === 'curve' ? [{ key: 'expr', label: 'y =', type: 'text' }, { key: 'degrees', label: 'Trig in degrees', type: 'toggle' }] : [{ key: 'labelPos', label: 'Position', type: 'select', options: LABEL_POS }]),

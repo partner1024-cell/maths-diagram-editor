@@ -147,17 +147,14 @@ export function createDiagramEditor(root, options = {}) {
     },
     instantiate(tpl, at) { return this.themed(() => instantiateTemplate(tpl, at)); },
     createObj(type, props = {}, args = {}) { return this.themed(() => [createObject(type, props, args)])[0]; },
+    /** Templates are always added to the diagram (no questions asked), in the middle of the view. */
     applyTemplate(tpl) {
-      let replace = true;
-      if (store.objects.length) replace = confirm(`Start a new diagram from "${tpl.name}"?\n\nOK = replace the current diagram\nCancel = add it to the current diagram`);
       editor.setTool(null);
-      if (replace) {
-        const objs = this.instantiate(tpl, [0, 0]);
-        store.load(objs);
-        requestAnimationFrame(() => canvas.fit());
-      } else {
-        store.add(this.instantiate(tpl, canvas.centre()));
-      }
+      const empty = !store.objects.length;
+      const objs = this.instantiate(tpl, empty ? [0, 0] : canvas.centre());
+      store.add(objs);
+      if (empty) requestAnimationFrame(() => canvas.fit());
+      editor.toast(`Added: ${tpl.name}`);
     },
     setTool(tool) { canvas.setTool(tool); },
     onToolChange() {

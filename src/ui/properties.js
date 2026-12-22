@@ -21,6 +21,9 @@ const OBJ_TO_PS = { color: 'color', lw: 'lw', dash: 'dash', fill: 'fill', fillOp
 const DASHES = [['solid', '<svg viewBox="0 0 30 8"><path d="M2 4H28"/></svg>'], ['dashed', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="5 4"/></svg>'], ['dotted', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="0.1 4" stroke-linecap="round"/></svg>']];
 const ARROWS = [['none', '—'], ['end', '→'], ['start', '←'], ['both', '↔']];
 const EXPR_KEYS = new Set(['expr', 'upper', 'lower']);
+const EYE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17.4 17.4 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const PENCIL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
 const FMT = { plain: (x) => +x.toFixed(2), pt: (x) => `${+x.toFixed(2)} pt`, pct: (x) => `${Math.round(x * 100)}%` };
 const isStroked = (p) => p.k !== 'hit' && p.k !== 'text' && p.k !== 'dot' && p.k !== 'region' && p.color !== 'none' && (p.lw ?? 0.8) > 0;
 
@@ -79,6 +82,7 @@ export class PropertiesPanel {
       const b = `${bPrefix}${f.key}.${i}.${c.key}`, v = getPath(r, c.key);
       if (c.type === 'check') return `<td class="c"><input type="checkbox" data-b="${b}" ${v ? 'checked' : ''} title="${esc(c.title || c.label)}"></td>`;
       if (c.type === 'colour') return `<td class="c"><input type="color" data-b="${b}" value="${esc(v || '#888888')}"></td>`;
+      if (c.type === 'select') return `<td class="c"><select data-b="${b}" class="pp-tsel">${c.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></td>`;
       return `<td><input type="${c.type === 'number' ? 'number' : 'text'}" ${c.type === 'number' ? 'data-t="num" step="any"' : ''} data-b="${b}" value="${esc(v ?? '')}" spellcheck="false"></td>`;
     };
     const head = f.columns.map((c, ci) => (c.head
@@ -196,6 +200,9 @@ export class PropertiesPanel {
       html += this.section('Text style',
         this.row('Size', `<select data-b="${b(has.sizeKey)}">${FONT_SIZE_OPTIONS.map(([k, l]) => `<option value="${k}" ${k === (get(has.sizeKey) ?? 'normalsize') ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
         + this.row('Colour', this.swatches(b('textColor'), get('textColor')))
+        + (has.fontOpts ? this.row('Font', this.seg(b('font'), get('font') || 'serif', [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Typewriter']]))
+          + this.row('Background', this.swatches(b('bg'), get('bg') || 'none', { none: true }))
+          + this.row('Box outline', this.swatches(b('border'), get('border') || 'none', { none: true })) : '')
         + (has.bold ? this.toggle(b('bold'), get('bold'), 'Bold') : '')
         + (has.moved ? '<button class="pp-btn" data-act="resetpos">Put label back in its automatic position</button>' : ''));
     }
@@ -209,18 +216,17 @@ export class PropertiesPanel {
     const b = (k) => `o:${k}`;
     const has = {
       line: 'lw' in o && 'color' in o, arrow: 'arrow' in o, fill: 'fillOpacity' in o && 'fill' in o,
-      text: 'fontSize' in o, sizeKey: 'fontSize',
+      text: 'fontSize' in o, sizeKey: 'fontSize', fontOpts: 'bg' in o,
     };
     const mainKey = def.textKey?.(o, 'text') ?? def.textKey?.(o, 'label') ?? null;
     const fields = getFields(o).filter((f) => !(f.key && STYLE_KEYS.has(f.key)) && f.key !== mainKey);
     const opts = this.fieldsHTML(fields, o);
-    const dataFirst = fields.some((f) => f.type === 'table');
+    const dataFirst = def.dataFirst || fields.some((f) => f.type === 'table');
     // parts list
     const prims = this._prims(o);
     const parts = [...new Set(prims.map((p) => p.part).filter((p) => p && p !== 'main' && def.partName?.(o, p) !== undefined))];
     const hidden = Object.entries(o.ps || {}).filter(([, v]) => v.hide).map(([k]) => k);
-    const chips = parts.map((p) => `<button class="pp-chip" data-act="part" data-part="${esc(p)}">${esc(def.partName(o, p))}</button>`).join('')
-      + hidden.map((p) => `<button class="pp-chip hidden" data-act="showpart" data-part="${esc(p)}" title="Show again">👁 ${esc(def.partName?.(o, p) ?? p)}</button>`).join('');
+    const chips = this._partsList(o, [...parts, ...hidden.filter((p) => !parts.includes(p))]);
     return this._header(o, null)
       + `<div class="pp-body">`
       + this._textFirst(mainKey && `o:${mainKey}`, mainKey && getPath(o, mainKey), o.type === 'text' ? 'Text' : 'Label', o.type === 'text')
@@ -236,8 +242,34 @@ export class PropertiesPanel {
           <button class="pp-btn" data-act="xf" data-k="flipv" title="Flip upside down">⇵ Flip</button></div>
           <div class="pp-xf"><span>Rotate by</span><input type="number" class="xf-angle" value="45" step="5"><span>°</span><button class="pp-btn" data-act="xf" data-k="rotby">Rotate</button></div>
           <div class="pp-help">Or drag the round handle above the selection (snaps to 15°; hold Shift for any angle).</div>`, false) : '')
-      + (chips ? this.section('Parts', `<div class="pp-chips">${chips}</div>`) : '')
+      + (chips ? this.section('Parts', chips) : '')
       + '</div>';
+  }
+
+  /** Parts grouped into sections (Sides, Vertices, Labels …), each with show/hide and edit buttons. */
+  _partsList(o, parts) {
+    if (!parts.length) return '';
+    const def = TYPES[o.type];
+    const PLURAL = { Side: 'Sides', Vertex: 'Vertices', Label: 'Labels', Angle: 'Angles', Bar: 'Bars', Sector: 'Sectors', Point: 'Points', Chord: 'Chords', Tangent: 'Tangents', Branch: 'Branches', Probability: 'Probabilities', Outcome: 'Outcomes', Inequality: 'Inequalities', Region: 'Regions', Set: 'Sets', Name: 'Names', Category: 'Category labels', Frequency: 'Frequencies', Box: 'Box plots' };
+    const groups = new Map();
+    for (const p of parts) {
+      const name = def.partName?.(o, p) ?? p;
+      let g = def.partGroup?.(o, p) ?? String(name).split(/[\s:]/)[0];
+      g = PLURAL[g] || (/(x|y)-axis/.test(name) ? 'Axes' : g === 'Angle' ? 'Angles' : g);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push([p, name]);
+    }
+    const one = [...groups.values()].filter((v) => v.length === 1).length;
+    const html = [...groups.entries()].map(([g, items]) => {
+      const rows = items.map(([p, name]) => {
+        const hid = o.ps?.[p]?.hide;
+        return `<div class="pp-part${hid ? ' off' : ''}"><span class="pp-part-name" data-act="part" data-part="${esc(p)}">${esc(name)}</span>
+          <button data-act="parteye" data-part="${esc(p)}" title="${hid ? 'Show' : 'Hide'}">${hid ? EYE_OFF : EYE}</button>
+          <button data-act="part" data-part="${esc(p)}" title="Edit this part">${PENCIL}</button></div>`;
+      }).join('');
+      return items.length === 1 && one > 3 ? rows : `<div class="pp-pgroup"><div class="pp-pgroup-title">${esc(g)}</div>${rows}</div>`;
+    }).join('');
+    return `<div class="pp-parts">${html}</div>`;
   }
 
   _partHTML(o, part) {
@@ -246,18 +278,18 @@ export class PropertiesPanel {
     const ov = o.ps?.[part] || {};
     const stroked = prims.find(isStroked), dot = prims.find((p) => p.k === 'dot'), text = prims.find((p) => p.k === 'text');
     const fillp = prims.find((p) => (p.fill && p.fill !== 'none') || p.fillable);
-    const first = { color: (stroked || dot)?.color, lw: stroked?.lw, dash: stroked?.dash, arrow: stroked?.arrow, fill: fillp?.fill, fillOpacity: fillp?.fillOpacity ?? 0, textColor: text?.color, size: text?.size, bold: text?.bold, r: dot?.r };
+    const first = { color: (stroked || dot)?.color, lw: stroked?.lw, dash: stroked?.dash, arrow: stroked?.arrow, fill: fillp?.fill, fillOpacity: fillp?.fillOpacity ?? 0, textColor: text?.color, size: text?.size, bold: text?.bold, r: dot?.r, font: text?.font, bg: text?.bg, border: text?.border };
     const get = (k) => (ov[k] ?? first[k]);
     const b = (k) => `p:${k}`;
     const textKey = def.textKey?.(o, part);
     const has = {
-      line: !!stroked, arrow: prims.some((p) => p.arrowable && !p.closed), fill: !!fillp, point: !!dot && !stroked, text: !!text, sizeKey: 'size', bold: true,
+      line: !!stroked, arrow: prims.some((p) => p.arrowable && !p.closed), fill: !!fillp, point: !!dot && !stroked, text: !!text, sizeKey: 'size', bold: true, fontOpts: true,
       textBind: text ? (textKey ? `o:${textKey}` : 'p:text') : null, textValue: text ? (textKey ? getPath(o, textKey) : (ov.text ?? text.text)) : '',
       moved: !!(ov.dx || ov.dy),
     };
     const featureFields = (def.partFields?.(o, part) || []).filter((f) => !(textKey && f.key === textKey));
     return this._header(o, part)
-      + `<div class="pp-body">`
+      + `<div class="pp-body"><button class="pp-back" data-act="whole">← Back to the ${esc((o.name || def.label).toLowerCase())}'s properties</button>`
       + (has.textBind ? this._textFirst(has.textBind, has.textValue) : '')
       + (prims.length ? this._styleSections(get, b, has) : '<div class="pp-help pp-tip">This part has nothing drawn yet – use the options below.</div>')
       + this.section('Features', this.fieldsHTML(featureFields, o))
@@ -411,7 +443,11 @@ export class PropertiesPanel {
     else if (act === 'up') this.store.move(o.id, 1);
     else if (act === 'down') this.store.move(o.id, -1);
     else if (act === 'hidepart') { this.apply('p:hide', true, { structural: true }); this.store.select(o.id, null); }
-    else if (act === 'showpart') { const n = structuredClone(o); delete n.ps[b.dataset.part].hide; this.store.replace(n, { source: 'props' }); this.build(); }
+    else if (act === 'parteye') {
+      const n = structuredClone(o); n.ps = n.ps || {}; const ov = { ...(n.ps[b.dataset.part] || {}) };
+      if (ov.hide) delete ov.hide; else ov.hide = true;
+      n.ps[b.dataset.part] = ov; this._structural = true; this.store.replace(n, { source: 'props' });
+    } else if (act === 'showpart') { const n = structuredClone(o); delete n.ps[b.dataset.part].hide; this.store.replace(n, { source: 'props' }); this.build(); }
     else if (act === 'resetpart') { const n = structuredClone(o); if (n.ps) delete n.ps[part]; this._structural = true; this.store.replace(n, { source: 'props' }); }
     else if (act === 'resetpos') { const n = structuredClone(o); delete n.ps[part].dx; delete n.ps[part].dy; this._structural = true; this.store.replace(n, { source: 'props' }); }
     else if (act === 'field') {

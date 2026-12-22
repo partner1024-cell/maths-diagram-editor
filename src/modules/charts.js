@@ -3,7 +3,7 @@
 import { registerType, registerModule, TYPES } from '../core/registry.js';
 import { niceAxis, niceStep, parseNums, parseList, parsePairs, fmtNum, catmullRom, polar, dirDeg } from '../core/geom.js';
 import { textFields, strokeDefaults, textDefaults, T, labelOffset, PALETTE, posFields, fontCm, STYLE_DEFAULTS, angleMarker } from './common.js';
-import { polar as polarPt, angDeg, sub as vsub, norm360 } from '../core/geom.js';
+import { polar as polarPt, angDeg, sub as vsub, norm360, norm } from '../core/geom.js';
 import { labelWidthEm } from '../core/text.js';
 
 const at = (a) => a?.at ?? [0, 0];
@@ -24,7 +24,8 @@ const axisFields = (prefix = '') => [
   { type: 'row', label: 'y-axis', fields: [{ key: 'ymin', label: 'Min', type: 'text' }, { key: 'ymax', label: 'Max', type: 'text' }, { key: 'ystep', label: 'Step', type: 'text' }] },
   { key: 'xLabel', label: 'x-axis title', type: 'text' },
   { key: 'yLabel', label: 'y-axis title', type: 'text' },
-  { key: 'grid', label: 'Grid', type: 'select', options: [['none', 'None'], ['major', 'Major lines'], ['minor', 'Graph paper (major + minor)']] },
+  { key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Lines'], ['minor', 'Graph paper']] },
+  { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.grid === 'minor' },
 ];
 const sizeFields = () => [
   ...posFields('x', 'y', 'Bottom-left corner'),
@@ -47,7 +48,7 @@ function cartesian(o, xr, yr, out, { xTicks = true } = {}) {
   const grid = { color: o.gridColour ?? '#c8c8c8', lw: 0.4 };
   const t = T(o);
   if (o.grid === 'minor') {
-    const minor = (r) => ticksOf({ ...r, step: r.step / 5 });
+    const minor = (r) => ticksOf({ ...r, step: r.step / Math.max(2, o.minorDiv || 5) });
     minor(yr).forEach((v) => out.push({ k: 'path', pts: [[o.x, toW(0, v)[1]], [o.x + W, toW(0, v)[1]]], ...grid, lw: 0.2, part: 'minorgrid' }));
     if (xr) minor(xr).forEach((v) => out.push({ k: 'path', pts: [toW(v, yr.min), toW(v, yr.max)], ...grid, lw: 0.2, part: 'minorgrid' }));
   }
@@ -80,6 +81,31 @@ function cartesian(o, xr, yr, out, { xTicks = true } = {}) {
 const outlineDefault = (key = 'outline') => ({ [key]: STYLE_DEFAULTS.line });
 const chartDefaults = (a, extra) => ({ axisColour: STYLE_DEFAULTS.line, gridColour: STYLE_DEFAULTS.grid, x: at(a)[0] - 4, y: at(a)[1] - 3, width: 8, height: 6, xmin: '', xmax: '', xstep: '', ymin: '', ymax: '', ystep: '', grid: 'major', ...textDefaults, fontSize: 'small', ...extra });
 const sizeHandle = (o) => ({ p: [o.x + o.width, o.y + o.height], set: (o2, [x, y]) => { o2.width = Math.max(1, x - o2.x); o2.height = Math.max(1, y - o2.y); } });
+/**
+ * Corner handles for a chart frame. Dragging a corner changes the axis ranges in that direction and keeps
+ * the scale (cm per unit), just like coordinate axes. A category axis (xr = null) just gets wider or narrower.
+ */
+function cornerHandles(o, xr, yr) {
+  const W = o.width, H = o.height;
+  const fit = (v, st, shift) => (shift ? Math.round(v * 100) / 100 : Math.round(v / st) * st);
+  const corner = (xs, ys) => ({
+    p: [o.x + (xs === 'max' ? W : 0), o.y + (ys === 'max' ? H : 0)], free: true,
+    set: (o2, p, m) => {
+      if (xr) {
+        const ux = W / (xr.max - xr.min), v0 = fit(xr.min + (p[0] - o.x) / ux, xr.step, m?.shift);
+        if (xs === 'min') { const v = Math.min(v0, xr.max - xr.step); o2.x = +(o.x + (v - xr.min) * ux).toFixed(4); o2.width = +((xr.max - v) * ux).toFixed(4); o2.xmin = String(v); o2.xmax = String(xr.max); }
+        else { const v = Math.max(v0, xr.min + xr.step); o2.width = +((v - xr.min) * ux).toFixed(4); o2.xmax = String(v); o2.xmin = String(xr.min); }
+        o2.xstep = String(xr.step);
+      } else if (xs === 'max') o2.width = Math.max(1, Math.round((p[0] - o.x) * 2) / 2);
+      else { const nx = Math.min(Math.round(p[0] * 2) / 2, o.x + W - 1); o2.width = +(o.x + W - nx).toFixed(4); o2.x = nx; }
+      const uy = H / (yr.max - yr.min), w0 = fit(yr.min + (p[1] - o.y) / uy, yr.step, m?.shift);
+      if (ys === 'min') { const v = Math.min(w0, yr.max - yr.step); o2.y = +(o.y + (v - yr.min) * uy).toFixed(4); o2.height = +((yr.max - v) * uy).toFixed(4); o2.ymin = String(v); o2.ymax = String(yr.max); }
+      else { const v = Math.max(w0, yr.min + yr.step); o2.height = +((v - yr.min) * uy).toFixed(4); o2.ymax = String(v); o2.ymin = String(yr.min); }
+      o2.ystep = String(yr.step);
+    },
+  });
+  return [corner('min', 'min'), corner('max', 'min'), corner('min', 'max'), corner('max', 'max')];
+}
 const fin = (v) => (v === null || v === '' || v === undefined || !isFinite(+v) ? null : +v);
 /** Rounding unit for values dragged on the canvas: whole numbers when the data are whole numbers. */
 function dragUnit(values, range) {
@@ -168,7 +194,7 @@ registerType({
   handles(o) {
     const F = barFrame(o);
     const unit = dragUnit(o.rows.flatMap((r) => r.values), F.yr.max - F.yr.min);
-    return [sizeHandle(o), ...F.bars.filter((b) => !o.rows[b.i].hide).map((b) => ({
+    return [...cornerHandles(o, null, F.yr), ...F.bars.filter((b) => !o.rows[b.i].hide).map((b) => ({
       p: [(b.bx0 + b.bx1) / 2, b.Y1], free: true, data: true,
       set: (o2, [, y]) => { const v = F.yr.min + ((y - o.y) / o.height) * (F.yr.max - F.yr.min) - (F.stacked ? b.y0 : 0); o2.rows[b.i].values[b.s] = Math.max(0, snapTo(v, unit)); },
     }))];
@@ -227,7 +253,7 @@ registerType({
   handles(o) {
     const F = histFrame(o);
     const unit = dragUnit(o.classes.map((c) => c.f), Math.max(...o.classes.map((c) => +c.f || 0), 1));
-    return [sizeHandle(o), ...F.cl.map((c, i) => (c.hide ? null : {
+    return [...cornerHandles(o, F.xr, F.yr), ...F.cl.map((c, i) => (c.hide ? null : {
       p: F.toW((c.lo + c.hi) / 2, Math.min(F.fd(c), F.yr.max)), free: true, data: true,
       set: (o2, [, y]) => { const d = F.yr.min + ((y - o.y) / o.height) * (F.yr.max - F.yr.min); const v = o.inputMode === 'density' ? d : d * (c.hi - c.lo); o2.classes[o.classes.indexOf(c)].f = Math.max(0, snapTo(v, unit)); },
     })).filter(Boolean)];
@@ -334,8 +360,10 @@ function boxMigrate(o) {
 }
 function boxFrame(o) {
   const X = (v) => o.x + ((v - o.axisMin) / ((o.axisMax - o.axisMin) || 1)) * o.width;
-  const yc = (i) => o.y + 0.5 + o.gap / 2 + (o.boxes.length - 1 - i) * (o.boxHeight + o.gap) + o.boxHeight / 2;
-  return { X, yc, top: o.y + 0.5 + o.boxes.length * (o.boxHeight + o.gap) };
+  // each box can be moved up or down (yPos = cm above the scale); otherwise they are stacked automatically
+  const yc = (i) => (fin(o.boxes[i]?.yPos) != null ? o.y + +o.boxes[i].yPos : o.y + 0.5 + o.gap / 2 + (o.boxes.length - 1 - i) * (o.boxHeight + o.gap) + o.boxHeight / 2);
+  const top = Math.max(o.y + 0.5 + o.boxes.length * (o.boxHeight + o.gap), ...o.boxes.map((_, i) => yc(i) + o.boxHeight / 2 + 0.3));
+  return { X, yc, top };
 }
 registerType({
   type: 'boxplot', label: 'Box plot',
@@ -353,13 +381,14 @@ registerType({
     { type: 'row', label: 'Scale', fields: [{ key: 'axisMin', label: 'Min', type: 'number' }, { key: 'axisMax', label: 'Max', type: 'number' }, { key: 'axisStep', label: 'Step', type: 'number', min: 0 }] },
     { key: 'axisLabel', label: 'Scale title', type: 'text' },
     { key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Lines'], ['minor', 'Graph paper']] },
+    { key: 'minorDiv', label: 'Minor lines: divisions per step', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.grid === 'minor' },
     { type: 'row', label: 'Box size (cm)', fields: [{ key: 'boxHeight', label: 'Height', type: 'number', step: 0.1 }, { key: 'gap', label: 'Gap', type: 'number', step: 0.1 }] },
   ],
   render(o) {
     const out = [], t = T(o), { X, yc, top } = boxFrame(o);
     const xr = { min: o.axisMin, max: o.axisMax, step: o.axisStep };
     if (o.grid !== 'none') {
-      if (o.grid === 'minor') ticksOf({ ...xr, step: xr.step / 5 }).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.2, part: 'minorgrid' }));
+      if (o.grid === 'minor') ticksOf({ ...xr, step: xr.step / Math.max(2, o.minorDiv || 5) }).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.2, part: 'minorgrid' }));
       ticksOf(xr).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.5, part: 'grid' }));
     }
     const axc = o.axisColour ?? '#000000';
@@ -385,7 +414,17 @@ registerType({
   handles(o) {
     const { X, yc } = boxFrame(o);
     const unit = dragUnit(o.boxes.flatMap((b) => BOX_KEYS.map((k) => b[k])), o.axisMax - o.axisMin);
-    const hs = [{ p: [o.x + o.width, o.y], set: (o2, [x]) => { o2.width = Math.max(1, x - o2.x); } }];
+    // ends of the scale: drag to change its range (the scale stays the same size per unit)
+    const ux = o.width / (o.axisMax - o.axisMin), fit = (v, m) => (m?.shift ? Math.round(v * 100) / 100 : Math.round(v / o.axisStep) * o.axisStep);
+    const hs = [
+      { p: [o.x, o.y], free: true, set: (o2, p, m) => { const v = Math.min(fit(o.axisMin + (p[0] - o.x) / ux, m), o.axisMax - o.axisStep); o2.x = +(o.x + (v - o.axisMin) * ux).toFixed(4); o2.width = +((o.axisMax - v) * ux).toFixed(4); o2.axisMin = v; } },
+      { p: [o.x + o.width, o.y], free: true, set: (o2, p, m) => { const v = Math.max(fit(o.axisMin + (p[0] - o.x) / ux, m), o.axisMin + o.axisStep); o2.width = +((v - o.axisMin) * ux).toFixed(4); o2.axisMax = v; } },
+    ];
+    // move each box plot up or down
+    o.boxes.forEach((b, i) => {
+      if (fin(b.max) == null) return;
+      hs.push({ p: [X(b.max) + 0.45, yc(i)], free: true, set: (o2, p, m) => { o2.boxes[i].yPos = Math.max(0.3, m?.shift ? Math.round((p[1] - o.y) * 100) / 100 : Math.round((p[1] - o.y) * 4) / 4); } });
+    });
     o.boxes.forEach((b, i) => BOX_KEYS.forEach((k, j) => {
       if (fin(b[k]) == null) return;
       hs.push({
@@ -443,7 +482,7 @@ function xyRender(o, line) {
 function xyHandles(o) {
   const F = xyFrame(o);
   const ux = dragUnit(F.xs, F.xr.max - F.xr.min), uy = dragUnit(F.ys, F.yr.max - F.yr.min);
-  return [sizeHandle(o), ...o.pts.map((p, i) => (fin(p.x) == null || fin(p.y) == null ? null : {
+  return [...cornerHandles(o, F.xr, F.yr), ...o.pts.map((p, i) => (fin(p.x) == null || fin(p.y) == null ? null : {
     p: F.toW(+p.x, +p.y), free: true, data: true,
     set: (o2, [x, y]) => {
       o2.pts[i].x = snapTo(F.xr.min + ((x - o.x) / o.width) * (F.xr.max - F.xr.min), ux);
@@ -490,6 +529,186 @@ registerType({
   handles: xyHandles,
 });
 
+
+// ------------------------------------------------------------------ FREQUENCY TREE
+// GCSE frequency tree: a total box splits into groups, and each group splits again. A blank cell = an empty box.
+const blankStr = (v) => (v == null ? '' : String(v).trim());
+function ftreeLayout(o) {
+  const n1 = Math.max(1, o.first.length), n2 = Math.max(1, o.second.length), N = n1 * n2;
+  const bw = o.boxW, x1 = o.x + bw + o.len, x2 = x1 + bw + o.len;
+  const leafY = (i, j) => o.y + ((N - 1) / 2 - (i * n2 + j)) * o.leafGap;
+  const y1 = (i) => (leafY(i, 0) + leafY(i, n2 - 1)) / 2;
+  return { n1, n2, N, x1, x2, leafY, y1 };
+}
+registerType({
+  type: 'freqtree', label: 'Frequency tree',
+  defaults: (a) => ({
+    x: at(a)[0] - 3.5, y: at(a)[1], total: '100',
+    first: [{ name: 'Group A', value: '' }, { name: 'Group B', value: '' }],
+    second: [{ name: 'Yes', v: ['', ''] }, { name: 'No', v: ['', ''] }],
+    boxW: 1.2, boxH: 0.65, len: 2.4, leafGap: 1.1, nameSecond: 'all', fill: '#ffffff', fillOpacity: 0,
+    ...strokeDefaults, ...textDefaults, fontSize: 'small', lw: 0.6,
+  }),
+  migrate(o) {
+    o.first ??= []; o.second ??= [];
+    o.second.forEach((r) => { r.v = Array.from({ length: o.first.length }, (_, i) => r.v?.[i] ?? ''); });
+  },
+  fields: (o) => [
+    { key: 'total', label: 'Total (blank = empty box)', type: 'text' },
+    {
+      type: 'table', key: 'first', label: 'First split', addLabel: '+ Add group', min: 1,
+      newRow: (x) => { x.second.forEach((r) => r.v.push('')); return { name: `Group ${String.fromCharCode(65 + x.first.length)}`, value: '' }; },
+      columns: [{ key: 'name', label: 'Branch label', type: 'text' }, { key: 'value', label: 'Number', type: 'text' }],
+    },
+    {
+      type: 'table', key: 'second', label: 'Second split', addLabel: '+ Add outcome', min: 1,
+      newRow: (x) => ({ name: `Outcome ${x.second.length + 1}`, v: x.first.map(() => '') }),
+      columns: [{ key: 'name', label: 'Branch label', type: 'text' }, ...o.first.map((g, i) => ({ key: `v.${i}`, label: `${g.name || `Group ${i + 1}`}`, type: 'text' }))],
+    },
+    { type: 'button', label: 'Fill in the totals from the last column', action: (x) => {
+      const nums = x.second.map((r) => r.v.map((v) => (blankStr(v) === '' || !isFinite(+v) ? null : +v)));
+      x.first.forEach((g, i) => { const col = nums.map((r) => r[i]); if (col.every((v) => v != null)) g.value = String(col.reduce((a, b) => a + b, 0)); });
+      const f = x.first.map((g) => (blankStr(g.value) === '' || !isFinite(+g.value) ? null : +g.value));
+      if (f.every((v) => v != null)) x.total = String(f.reduce((a, b) => a + b, 0));
+    } },
+    { key: 'nameSecond', label: 'Second-split labels', type: 'segmented', options: [['all', 'On every branch'], ['first', 'Top group only'], ['none', 'None']] },
+    { type: 'row', label: 'Boxes (cm)', fields: [{ key: 'boxW', label: 'Width', type: 'number', step: 0.1, min: 0.4 }, { key: 'boxH', label: 'Height', type: 'number', step: 0.05, min: 0.3 }] },
+    { type: 'row', label: 'Spacing (cm)', fields: [{ key: 'len', label: 'Branch length', type: 'number', step: 0.1, min: 0.3 }, { key: 'leafGap', label: 'Vertical gap', type: 'number', step: 0.05, min: 0.5 }] },
+    { key: 'fill', label: 'Box fill', type: 'color' },
+    { key: 'fillOpacity', label: 'Box fill opacity (0 = none)', type: 'range', min: 0, max: 1, step: 0.05 },
+  ],
+  help: 'Leave a number blank to give pupils an empty box to fill in.',
+  render(o) {
+    const out = [], t = T(o), st = { color: o.color, lw: o.lw, dash: o.dash }, L = ftreeLayout(o), bw = o.boxW, bh = o.boxH;
+    const box = (c, val, part, vpart) => {
+      out.push({ k: 'path', pts: [[c[0] - bw / 2, c[1] - bh / 2], [c[0] + bw / 2, c[1] - bh / 2], [c[0] + bw / 2, c[1] + bh / 2], [c[0] - bw / 2, c[1] + bh / 2]], closed: true, ...st, fill: o.fill, fillOpacity: o.fillOpacity, fillable: true, part });
+      if (blankStr(val) !== '') out.push({ k: 'text', p: c, text: String(val), ...t, part: vpart });
+    };
+    const branch = (a, b, name, part, npart) => {
+      const from = [a[0] + bw / 2, a[1]], to = [b[0] - bw / 2, b[1]];
+      out.push({ k: 'path', pts: [from, to], ...st, arrowable: true, part });
+      if (!name) return;
+      const d = norm(vsub(to, from)), n = [-d[1], d[0]], m = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+      const side = to[1] < from[1] - 1e-6 ? -1 : 1; // label sits on the outside of the branch
+      out.push({ k: 'text', p: labelOffset(m, [n[0] * side, n[1] * side], name, o.fontSize, 0.08), text: name, ...t, part: npart });
+    };
+    const root = [o.x, o.y];
+    box(root, o.total, 'box0', 'val0');
+    o.first.forEach((g, i) => {
+      const c1 = [L.x1, L.y1(i)];
+      branch(root, c1, g.name, `br${i}`, `nm${i}`);
+      box(c1, g.value, `box${i + 1}`, `val${i + 1}`);
+      o.second.forEach((r, j) => {
+        const c2 = [L.x2, L.leafY(i, j)];
+        const showName = o.nameSecond === 'all' || (o.nameSecond === 'first' && i === 0);
+        branch(c1, c2, showName ? r.name : '', `br${i}-${j}`, `nm${i}-${j}`);
+        box(c2, r.v?.[i], `box${i + 1}-${j}`, `val${i + 1}-${j}`);
+      });
+    });
+    return out;
+  },
+  handles(o) {
+    const L = ftreeLayout(o), hs = [];
+    // first group's box: across = branch length, up/down = vertical spacing
+    const k = (L.N - 1) / 2 - (L.n2 - 1) / 2;
+    hs.push({ p: [L.x1, L.y1(0)], free: true, data: true, set: (o2, p, m) => {
+      const r = m?.shift ? 100 : 10;
+      o2.len = Math.max(0.3, Math.round((p[0] - o.x - o.boxW) * r) / r);
+      if (k > 0.01) o2.leafGap = Math.max(0.5, Math.round(((p[1] - o.y) / k) * (m?.shift ? 100 : 20)) / (m?.shift ? 100 : 20));
+    } });
+    // corner of the total box: box size
+    hs.push({ p: [o.x + o.boxW / 2, o.y + o.boxH / 2], free: true, set: (o2, p) => {
+      o2.boxW = Math.max(0.4, Math.round((p[0] - o.x) * 2 * 20) / 20); o2.boxH = Math.max(0.3, Math.round((p[1] - o.y) * 2 * 20) / 20);
+    } });
+    return hs;
+  },
+});
+
+// ------------------------------------------------------------------ STEM AND LEAF
+const STEM_UNITS = [['10', 'Tens (32 → 3 | 2)'], ['1', 'Units (3.2 → 3 | 2)'], ['100', 'Hundreds (320 → 3 | 2)']];
+function stemData(o) {
+  const unit = +o.stemUnit || 10, lu = unit / 10;
+  const split = (str) => parseNums(str ?? '').filter((v) => isFinite(v) && v >= 0).map((v) => { const n = Math.round(v / lu); return [Math.floor(n / 10), n % 10]; });
+  const A = split(o.values), B = o.twoSided ? split(o.values2) : [];
+  const all = [...A, ...B];
+  if (!all.length) return { stems: [], rowsR: [], rowsL: [], lu };
+  let lo = Math.min(...all.map((d) => d[0])), hi = Math.max(...all.map((d) => d[0]));
+  if (fin(o.stemMin) != null) lo = Math.min(lo, +o.stemMin);
+  if (fin(o.stemMax) != null) hi = Math.max(hi, +o.stemMax);
+  if (hi - lo > 60) hi = lo + 60;
+  const stems = []; for (let s = lo; s <= hi; s++) stems.push(s);
+  const rows = (D) => stems.map((s) => { const l = D.filter((d) => d[0] === s).map((d) => d[1]); return o.sorted ? l.sort((a, b) => a - b) : l; });
+  return { stems, rowsR: rows(A), rowsL: rows(B), lu, first: A[0] || B[0], firstR: A[0], firstL: B[0] };
+}
+function stemLayout(o, D) {
+  const digits = Math.max(1, ...D.stems.map((s) => String(s).length));
+  const stemW = 0.35 + digits * 0.2;
+  const xs = o.x, xl = o.x + stemW; // the stem column sits between xs and xl
+  const leafX = (k) => xl + 0.3 + k * o.cellW, leafXL = (k) => xs - 0.3 - k * o.cellW;
+  const bottom = o.y - D.stems.length * o.rowH;
+  const maxR = Math.max(1, ...D.rowsR.map((r) => r.length)), maxL = Math.max(1, ...D.rowsL.map((r) => r.length));
+  return { stemW, xs, xl, leafX, leafXL, bottom, maxR, maxL };
+}
+registerType({
+  type: 'stemleaf', label: 'Stem and leaf', dataFirst: true,
+  defaults: (a) => ({
+    x: at(a)[0] - 1, y: at(a)[1] + 2, values: '12, 15, 18, 21, 23, 23, 27, 29, 31, 34, 34, 36, 38, 40, 42, 45',
+    values2: '', twoSided: false, stemUnit: '10', sorted: true, hideLeaves: false, showKey: true, keyText: '', headL: '', headR: '',
+    stemMin: '', stemMax: '', cellW: 0.42, rowH: 0.6, ...strokeDefaults, ...textDefaults, lw: 0.6,
+  }),
+  fields: (o) => [
+    { key: 'values', label: o.twoSided ? 'Right-hand data (comma separated)' : 'Data (comma separated)', type: 'textarea' },
+    { key: 'twoSided', label: 'Back-to-back (two sets of data)', type: 'toggle' },
+    { key: 'values2', label: 'Left-hand data (comma separated)', type: 'textarea', show: (x) => x.twoSided },
+    { type: 'row', label: 'Headings', show: (x) => x.twoSided, fields: [{ key: 'headL', label: 'Left', type: 'text' }, { key: 'headR', label: 'Right', type: 'text' }] },
+    { key: 'stemUnit', label: 'The stem is the', type: 'select', options: STEM_UNITS },
+    { key: 'sorted', label: 'Put the leaves in order', type: 'toggle' },
+    { key: 'hideLeaves', label: 'Leave the leaves blank (for pupils)', type: 'toggle' },
+    { type: 'row', label: 'Extra stems (blank = fit the data)', fields: [{ key: 'stemMin', label: 'First stem', type: 'text' }, { key: 'stemMax', label: 'Last stem', type: 'text' }] },
+    { key: 'showKey', label: 'Show the key', type: 'toggle' },
+    { key: 'keyText', label: 'Key (blank = automatic)', type: 'text', show: (x) => x.showKey },
+    { type: 'row', label: 'Spacing (cm)', fields: [{ key: 'cellW', label: 'Leaf gap', type: 'number', step: 0.05, min: 0.2 }, { key: 'rowH', label: 'Row height', type: 'number', step: 0.05, min: 0.3 }] },
+  ],
+  render(o) {
+    const out = [], t = T(o), D = stemData(o), L = stemLayout(o, D), st = { color: o.color, lw: o.lw, dash: o.dash };
+    if (!D.stems.length) return [{ k: 'text', p: [o.x, o.y], text: 'Enter some data', ...t, part: 'stems' }];
+    const rowY = (r) => o.y - (r + 0.5) * o.rowH;
+    out.push({ k: 'path', pts: [[L.xl, o.y], [L.xl, L.bottom]], ...st, part: 'line' });
+    if (o.twoSided) out.push({ k: 'path', pts: [[L.xs, o.y], [L.xs, L.bottom]], ...st, part: 'line' });
+    D.stems.forEach((s, r) => {
+      out.push({ k: 'text', p: o.twoSided ? [(L.xs + L.xl) / 2, rowY(r)] : [L.xl - 0.15, rowY(r)], text: String(s), anchor: o.twoSided ? 'center' : 'east', ...t, part: 'stems' });
+      if (o.hideLeaves) return;
+      D.rowsR[r].forEach((l, k) => out.push({ k: 'text', p: [L.leafX(k), rowY(r)], text: String(l), ...t, part: 'leaves' }));
+      if (o.twoSided) D.rowsL[r].forEach((l, k) => out.push({ k: 'text', p: [L.leafXL(k), rowY(r)], text: String(l), ...t, part: 'leavesL' }));
+    });
+    if (o.twoSided) {
+      if (o.headL) out.push({ k: 'text', p: [L.xs - 0.3, o.y + 0.1], text: o.headL, anchor: 'south east', ...t, part: 'headL' });
+      if (o.headR) out.push({ k: 'text', p: [L.xl + 0.3, o.y + 0.1], text: o.headR, anchor: 'south west', ...t, part: 'headR' });
+    }
+    if (o.showKey) {
+      let key = o.keyText;
+      if (!key && D.first) {
+        const val = ([s, l]) => fmtNum((s * 10 + l) * D.lu, 4);
+        const R = D.firstR, Lf = D.firstL;
+        if (!o.twoSided || !Lf) key = `Key: ${D.first[0]} | ${D.first[1]} means ${val(D.first)}`;
+        else key = `Key: ${Lf[1]} | ${Lf[0]} means ${val(Lf)}${o.headL ? ` (${o.headL})` : ''},  ${R ? `${R[0]} | ${R[1]} means ${val(R)}${o.headR ? ` (${o.headR})` : ''}` : ''}`;
+      }
+      if (key) out.push({ k: 'text', p: [o.twoSided ? L.leafXL(L.maxL - 1) - o.cellW / 2 : L.xs, L.bottom - 0.25], text: key.replace(/\|/g, '$|$').replace(/\$\$\|\$\$/g, '$|$'), anchor: 'north west', ...t, part: 'key' });
+    }
+    return out;
+  },
+  // bottom-right corner: leaf gap (across) and row height (down)
+  handles(o) {
+    const D = stemData(o), L = stemLayout(o, D);
+    if (!D.stems.length) return [];
+    return [{ p: [L.leafX(L.maxR - 1) + o.cellW / 2, L.bottom], free: true, set: (o2, p, m) => {
+      const r = m?.shift ? 100 : 20;
+      o2.cellW = Math.max(0.2, Math.round(((p[0] - L.xl - 0.3 + o.cellW / 2) / L.maxR) * r) / r);
+      o2.rowH = Math.max(0.3, Math.round(((o.y - p[1]) / D.stems.length) * r) / r);
+    } }];
+  },
+});
+
 // ------------------------------------------------------------------ MODULE
 const HIST = { boundaries: '0, 10, 20, 40, 60, 100', frequencies: '8, 14, 22, 12, 6', xLabel: 'Time, $t$ (minutes)' };
 const PIE = { labels: 'Bus, Car, Walk, Cycle', values: '12, 8, 6, 4' };
@@ -520,6 +739,8 @@ registerModule({
     },
     frameTool('Scatter graph', '⁘', 'scatter'),
     frameTool('Line graph / cumulative frequency', '⟋', 'linegraph'),
+    { label: 'Frequency tree', icon: '⊏', steps: ['place'], hint: ['Click where the total box goes'], make: ([a], api) => api.create('freqtree', { x: a.w[0], y: a.w[1] }) },
+    { label: 'Stem and leaf', icon: '┆', steps: ['place'], hint: ['Click where the top of the stem goes'], make: ([a], api) => api.create('stemleaf', { x: a.w[0], y: a.w[1] }) },
   ],
   templates: [
     { name: 'Bar chart', build: () => T0('barchart', { categories: 'Mon, Tue, Wed, Thu, Fri', data: 'Sales: 12, 18, 9, 15, 21', xLabel: 'Day', yLabel: 'Number of sales' }) },
@@ -534,6 +755,10 @@ registerModule({
     { name: 'Cumulative frequency curve', build: () => T0('linegraph', { points: '0, 0\n10, 6\n20, 18\n30, 38\n40, 52\n50, 58\n60, 60', smooth: true, grid: 'minor', xLabel: 'Time (minutes)', yLabel: 'Cumulative frequency' }) },
     { name: 'Frequency polygon', build: () => T0('linegraph', { points: '5, 4\n15, 9\n25, 14\n35, 7\n45, 3', smooth: false, xLabel: 'Mass (g)', yLabel: 'Frequency', ystep: '2' }) },
     { name: 'Blank bar chart', build: () => [{ type: 'barchart', props: {} }] },
+    { name: 'Frequency tree', build: () => [{ type: 'freqtree', props: { total: '120', first: [{ name: 'Boys', value: '50' }, { name: 'Girls', value: '70' }], second: [{ name: 'Walk', v: ['18', '31'] }, { name: 'Bus', v: ['32', '39'] }] } }] },
+    { name: 'Complete the frequency tree', build: () => [{ type: 'freqtree', props: { total: '80', first: [{ name: 'Passed', value: '' }, { name: 'Failed', value: '24' }], second: [{ name: 'Revised', v: ['41', ''] }, { name: 'Did not revise', v: ['', '19'] }] } }] },
+    { name: 'Stem and leaf', build: () => [{ type: 'stemleaf', props: {} }] },
+    { name: 'Back-to-back stem and leaf', build: () => [{ type: 'stemleaf', props: { twoSided: true, values: '11, 14, 22, 25, 25, 28, 31, 33, 36, 40', values2: '9, 13, 15, 18, 21, 24, 26, 30, 32, 38', headL: 'Year 7', headR: 'Year 8' } }] },
     { name: 'Time series', build: () => T0('linegraph', { points: '1, 120\n2, 135\n3, 128\n4, 150\n5, 162\n6, 158\n7, 171\n8, 180', smooth: false, fromZero: false, grid: 'major', xLabel: 'Quarter', yLabel: 'Sales (£000)', marker: 'dot' }) },
   ],
 });
@@ -562,3 +787,34 @@ const titleKeys = (o, p) => {
   return { xtitle: 'xLabel', ytitle: 'yLabel', title: 'axisLabel' }[p] ?? null;
 };
 for (const t of ['barchart', 'histogram', 'piechart', 'boxplot', 'scatter', 'linegraph']) Object.assign(TYPES[t], { partName: chartName, textKey: titleKeys });
+
+const FT_PARTS = (o, p) => {
+  let m;
+  if (p === 'box0') return 'Total box';
+  if (p === 'val0') return 'Total';
+  if ((m = /^box(\d+)$/.exec(p))) return `Box: ${o.first?.[+m[1] - 1]?.name || m[1]}`;
+  if ((m = /^val(\d+)$/.exec(p))) return `Number: ${o.first?.[+m[1] - 1]?.name || m[1]}`;
+  if ((m = /^box(\d+)-(\d+)$/.exec(p))) return `Box: ${o.first?.[+m[1] - 1]?.name || m[1]}, ${o.second?.[+m[2]]?.name || +m[2] + 1}`;
+  if ((m = /^val(\d+)-(\d+)$/.exec(p))) return `Number: ${o.first?.[+m[1] - 1]?.name || m[1]}, ${o.second?.[+m[2]]?.name || +m[2] + 1}`;
+  if ((m = /^br(\d+)$/.exec(p))) return `Branch: ${o.first?.[+m[1]]?.name || +m[1] + 1}`;
+  if ((m = /^nm(\d+)$/.exec(p))) return `Branch label: ${o.first?.[+m[1]]?.name || +m[1] + 1}`;
+  if ((m = /^br(\d+)-(\d+)$/.exec(p))) return `Branch: ${o.first?.[+m[1]]?.name || +m[1] + 1}, ${o.second?.[+m[2]]?.name || +m[2] + 1}`;
+  if ((m = /^nm(\d+)-(\d+)$/.exec(p))) return `Branch label: ${o.second?.[+m[2]]?.name || +m[2] + 1}`;
+  return p;
+};
+Object.assign(TYPES.freqtree, {
+  partName: FT_PARTS,
+  textKey: (o, p) => {
+    let m;
+    if (p === 'val0') return 'total';
+    if ((m = /^val(\d+)$/.exec(p))) return `first.${+m[1] - 1}.value`;
+    if ((m = /^val(\d+)-(\d+)$/.exec(p))) return `second.${m[2]}.v.${+m[1] - 1}`;
+    if ((m = /^nm(\d+)$/.exec(p))) return `first.${m[1]}.name`;
+    if ((m = /^nm(\d+)-(\d+)$/.exec(p))) return `second.${m[2]}.name`;
+    return null;
+  },
+});
+Object.assign(TYPES.stemleaf, {
+  partName: (o, p) => ({ stems: 'Stems', leaves: o.twoSided ? 'Right-hand leaves' : 'Leaves', leavesL: 'Left-hand leaves', line: 'Lines', key: 'Key', headL: 'Left heading', headR: 'Right heading' }[p] || p),
+  textKey: (o, p) => ({ key: 'keyText', headL: 'headL', headR: 'headR' }[p] ?? null),
+});

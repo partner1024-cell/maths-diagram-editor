@@ -48,7 +48,8 @@ export function shiftSlot(s, dx, dy) { if (s && !s.ref) { s.x += dx; s.y += dy; 
 // ---- style extractors ----
 export const S = (o) => ({ color: o.color, lw: o.lw, dash: o.dash });
 export const F = (o) => (o.fillOpacity > 0 ? { fill: o.fill, fillOpacity: o.fillOpacity } : {});
-export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize' });
+export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize', ...(o.font && o.font !== 'serif' ? { font: o.font } : {}), ...(o.bg && o.bg !== 'none' ? { bg: o.bg } : {}), ...(o.border && o.border !== 'none' ? { border: o.border } : {}) });
+export const FONT_OPTIONS = [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Typewriter']];
 
 export const fontCm = (size) => (FONT_SIZES[size] ?? 10) * PT;
 
@@ -81,7 +82,11 @@ export function angleMarker(v, a0, a1, opts) {
   const r = opts.r ?? 0.5;
   const st = { ...opts.stroke, dash: 'solid', part: opts.part, fixedDash: true };
   const mark = opts.mark;
-  if (mark && mark !== 'none') prims.push({ k: 'hit', p: polar(v, r * 0.8, a0 + sweep / 2), r: 0.15, part: opts.part });
+  // optional shading of the whole angle, like a small sector
+  if (opts.shade && (opts.shade.fillOpacity ?? 0) > 0 && opts.shade.fill && opts.shade.fill !== 'none') {
+    prims.push({ k: 'arc', c: v, rx: r, a0, a1: a0 + sweep, pie: true, color: 'none', fill: opts.shade.fill, fillOpacity: opts.shade.fillOpacity, fillable: true, part: opts.part });
+  }
+  if ((mark && mark !== 'none') || opts.shade) prims.push({ k: 'hit', p: polar(v, r * 0.8, a0 + sweep / 2), r: 0.15, part: opts.part });
   if (mark === 'right') {
     const s = r * 0.7;
     const u1 = [Math.cos(toRad(a0)), Math.sin(toRad(a0))], u2 = [Math.cos(toRad(a0 + sweep)), Math.sin(toRad(a0 + sweep))];

@@ -101,7 +101,11 @@ function primToTikz(p, ct) {
     const c = ct.name(p.color ?? '#000000');
     if (c !== 'black') o.push(`text=${c}`);
     const size = p.size && p.size !== 'normalsize' && FONT_SIZES[p.size] ? `\\${p.size}` : '';
-    if (size || p.bold) o.push(`font=${size}${p.bold ? '\\bfseries' : ''}`);
+    const fam = { sans: '\\sffamily', mono: '\\ttfamily' }[p.font] || '';
+    if (size || p.bold || fam) o.push(`font=${fam}${size}${p.bold ? '\\bfseries' : ''}`);
+    if (p.bg && p.bg !== 'none') o.push(`fill=${ct.name(p.bg)}`);
+    if (p.border && p.border !== 'none') o.push(`draw=${ct.name(p.border)}`, 'line width=0.6pt');
+    if ((p.bg && p.bg !== 'none') || (p.border && p.border !== 'none')) o.push(`inner sep=${n(p.pad ?? 2.5)}pt`);
     if (p.rotate) o.push(`rotate=${n(p.rotate)}`);
     if (p.opacity != null && p.opacity < 1) o.push(`opacity=${n(p.opacity)}`);
     return `\\node${optStr(o)} at ${P(p.p)} {${labelToTikz(p.text)}};`;

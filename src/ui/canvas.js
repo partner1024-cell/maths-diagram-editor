@@ -141,6 +141,7 @@ export class Canvas {
     const kind = this._kind();
     const step = this._snapStep();
     const freeW = [this._snapVal(w[0], step), this._snapVal(w[1], step)];
+    if (kind === 'curve') return this._pickCurve(screen, w);
     if (kind === 'graph' || kind === 'axes') {
       const A = this._axesAt(w);
       if (!A) return kind === 'axes' ? { kind: 'axes', axesId: null, w: freeW } : { kind: 'none', w };
@@ -159,6 +160,39 @@ export class Canvas {
       return { kind: 'pt', slot: { x: r2(n.w[0]), y: r2(n.w[1]), ref: n.ref }, w: n.w, snapped: true };
     }
     return { kind: 'pt', slot: { x: freeW[0], y: freeW[1] }, w: freeW };
+  }
+
+  /** A point on a graph: an existing point lying on a graph, or the nearest point of a curve. */
+  _pickCurve(screen, w) {
+    const ctx = this.ctx || makeContext(this.store.objects);
+    const curves = this.store.objects.filter((o) => TYPES[o.type]?.curveFrame).map((o) => ({ o, F: TYPES[o.type].curveFrame(o, ctx) })).filter((c) => c.F);
+    // 1. an existing point on one of the graphs
+    for (const pt of this.store.objects.filter((o) => o.type === 'gpoint')) {
+      const pw = ctx.pointsOf(pt).p;
+      if (!pw) continue;
+      const ps = this.toScreen(pw);
+      if (Math.hypot(ps[0] - screen[0], ps[1] - screen[1]) > SNAP_PX) continue;
+      for (const c of curves) {
+        if (c.o.axesId !== pt.axesId) continue;
+        const y = c.F.f(pt.x);
+        if (isFinite(y) && Math.abs((y - pt.y) * c.F.sy * this.view.s) < 6) return { kind: 'curve', fnId: c.o.id, pointId: pt.id, x: pt.x, w: pw, snapped: true };
+      }
+    }
+    // 2. anywhere on a curve
+    let best = null;
+    const step = this.store.settings.snap ? null : 0;
+    for (const c of curves) {
+      const g = c.F.fromW(w[0], w[1]);
+      if (g[0] < c.F.X0 || g[0] > c.F.X1) continue;
+      const st = step === 0 ? 0.01 : (c.F.snap || 0.1);
+      const x = Math.max(c.F.X0, Math.min(c.F.X1, Math.round(g[0] / st) * st));
+      const y = c.F.f(x);
+      if (!isFinite(y)) continue;
+      const sw = this.toScreen(c.F.toW(x, y));
+      const d = Math.hypot(sw[0] - screen[0], sw[1] - screen[1]);
+      if (d < 14 && (!best || d < best.d)) best = { kind: 'curve', fnId: c.o.id, x: +x.toFixed(6), w: c.F.toW(x, y), d, snapped: true };
+    }
+    return best || { kind: 'none', w };
   }
 
   _api() {
@@ -191,7 +225,7 @@ export class Canvas {
   }
 
   _addPick(pick) {
-    if (pick.kind === 'none') { this.editor.toast(this._kind() === 'line' ? 'Click on a line' : 'Click inside a set of axes'); return; }
+    if (pick.kind === 'none') { const k = this._kind(); this.editor.toast(k === 'line' ? 'Click on a line' : k === 'curve' ? 'Click on a graph (or on a point on a graph)' : 'Click inside a set of axes'); return; }
     const t = this.tool;
     const poly = t.steps === 'poly' || t.steps === 'gpoly';
     if (poly && this.picks.length >= 2) {

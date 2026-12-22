@@ -1,6 +1,7 @@
 // SVG backend: draws primitives in world units (cm, y-up). The caller wraps the output in a
 // group with transform "scale(s,-s)" so the preview is an exact, scalable mirror of the TikZ output.
-import { PT, FONT_SIZES, labelToSVG } from './text.js';
+import { PT, FONT_SIZES, labelToSVG, labelWidthEm } from './text.js';
+const FONT_FAMILY = { sans: "'Latin Modern Sans','Helvetica Neue',Arial,sans-serif", mono: "'Latin Modern Mono','Courier New',monospace" };
 import { norm, sub, add, mul, perp, toRad } from './geom.js';
 
 const f = (v) => +(+v).toFixed(4);
@@ -120,7 +121,18 @@ export function primsToSVG(prims, opts = {}) {
       const dy = a.includes('north') ? fs * 0.75 : a.includes('south') ? -fs * 0.25 : fs * 0.33;
       const dx = a.includes('west') ? PT : a.includes('east') ? -PT : 0;
       const rot = p.rotate ? ` rotate(${-p.rotate})` : '';
-      m = `<text transform="translate(${f(p.p[0])} ${f(p.p[1])}) scale(1 -1)${rot}" x="${f(dx)}" y="${f(dy)}" font-size="${f(fs)}" text-anchor="${ta}" fill="${p.color ?? '#000000'}"${p.bold ? ' font-weight="bold"' : ''}>${labelToSVG(p.text, fs)}</text>`;
+      const fam = FONT_FAMILY[p.font] ? ` font-family="${FONT_FAMILY[p.font]}"` : '';
+      const tAttrs = `font-size="${f(fs)}" fill="${p.color ?? '#000000'}"${p.bold ? ' font-weight="bold"' : ''}${fam}`;
+      if (p.bg || p.border) {
+        // text in a box: estimate the box from the label width (TikZ measures it exactly)
+        const pad = (p.pad ?? 2.5) * PT, w = labelWidthEm(p.text) * fs + 2 * pad, h = fs * 1.15 + 2 * pad;
+        const left = ta === 'start' ? 0 : ta === 'middle' ? -w / 2 : -w;
+        const top = a.includes('north') ? 0 : a.includes('south') ? -h : -h / 2;
+        m = `<g transform="translate(${f(p.p[0])} ${f(p.p[1])}) scale(1 -1)${rot}"><rect x="${f(left)}" y="${f(top)}" width="${f(w)}" height="${f(h)}" fill="${p.bg || 'none'}" stroke="${p.border || 'none'}" stroke-width="${f(0.6 * PT)}"/>`
+          + `<text x="${f(left + w / 2)}" y="${f(top + pad + fs * 0.82)}" text-anchor="middle" ${tAttrs}>${labelToSVG(p.text, fs)}</text></g>`;
+      } else {
+        m = `<text transform="translate(${f(p.p[0])} ${f(p.p[1])}) scale(1 -1)${rot}" x="${f(dx)}" y="${f(dy)}" text-anchor="${ta}" ${tAttrs}>${labelToSVG(p.text, fs)}</text>`;
+      }
     } else if (p.k === 'region') {
       // fill a box, clipped to the inside of `incl` circles and outside of `excl` circles
       const [x0, y0, x1, y1] = p.box;

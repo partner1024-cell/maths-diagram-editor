@@ -89,6 +89,9 @@ export function applyOverrides(prims, obj) {
         if (o.size) p.size = o.size;
         if (o.bold != null) p.bold = o.bold;
         if (o.text != null) p.text = o.text;
+        if (o.font) p.font = o.font === 'serif' ? undefined : o.font;
+        if (o.bg) p.bg = o.bg === 'none' ? undefined : o.bg;
+        if (o.border) p.border = o.border === 'none' ? undefined : o.border;
         if (o.dx || o.dy) p.p = [p.p[0] + (o.dx || 0), p.p[1] + (o.dy || 0)];
       } else if (p.k === 'dot') {
         if (o.color) p.color = o.color;

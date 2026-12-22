@@ -9,7 +9,7 @@ import '../src/modules/graphing.js';
 import '../src/modules/charts.js';
 import '../src/modules/number.js';
 import '../src/modules/solids.js';
-import { MODULES, TYPES, createObject } from '../src/core/registry.js';
+import { MODULES, TYPES, createObject, migrateObject } from '../src/core/registry.js';
 import { instantiateTemplate } from '../src/core/templates.js';
 import { sceneToTikz, makeContext, renderObject } from '../src/core/scene.js';
 import { primsToSVG } from '../src/core/render-svg.js';
@@ -41,8 +41,13 @@ for (const m of MODULES) {
     const W = [[-2, -1], [3, 2], [0, 3], [-1, 1]];
     const pk = (i) => ({ kind: 'pt', slot: { x: W[i][0], y: W[i][1] }, w: W[i], axesId: ax.id, g: [W[i][0] + 1, W[i][1] + 2] });
     const kinds = Array.isArray(tool.steps) ? tool.steps : ['x', 'x', 'x'];
-    const picks = kinds.map((_, i) => pk(i));
+    // tools that start from an existing line or graph get one made for them
+    let fn = null, seg = null;
+    if (kinds.includes('curve')) { fn = createObject('function', { axesId: ax.id, expr: 'x^2-2' }, {}); if (!objs.includes(ax)) objs.push(ax); objs.push(fn); }
+    if (kinds.includes('line')) { seg = createObject('segment', { p1: { x: -3, y: -3 }, p2: { x: 3, y: -2 } }, {}); objs.push(seg); }
+    const picks = kinds.map((k, i) => (k === 'curve' ? { kind: 'curve', fnId: fn.id, x: 1, w: [0, 0] } : k === 'line' ? { kind: 'line', ref: { id: seg.id, part: 'line' } } : pk(i)));
     const api = { create: (type, props, args = {}) => createObject(type, props, { at: [0, 0], ...args }), nextLetter: () => 'P', ctx: makeContext(objs) };
+    void api;
     let made = tool.make(picks, api, { n: 5 });
     made = Array.isArray(made) ? made : [made];
     ok(made.every(Boolean), `${m.id} tool ${tool.label}: made nothing`);
@@ -79,6 +84,25 @@ for (const m of MODULES) {
   const cv = createObject('curve', { o: { x: 12, y: -10, ref: { id: ax1.id, part: 'p1' } }, expr: 'x^2', from: 0, to: 2.4 }, {});
   ok(TYPES.circle.points(circ, makeContext([circ]))['pt:A'][0] < 10, 'rotated circle point');
   scenes.push({ name: 'transforms, ends, box plots, axes', objs: [tri, arc, circ, ...segs, box, ax1, ax2, cv] });
+}
+
+// tangents, parallel/perpendicular lines, shaded angle, boxed text, inequalities, re-spaced tree
+{
+  const ax = createObject('axes', { x: 0, y: 0, width: 8, height: 8 }, {});
+  const fn = createObject('function', { axesId: ax.id, expr: 'x^2/2-1', label: '' }, {});
+  const tg = createObject('tangent', { fnId: fn.id, x: 1, kind: 'tangent', showEq: true, parentId: ax.id }, {});
+  const nm = createObject('tangent', { fnId: fn.id, x: 1, kind: 'normal', extent: 'segment', length: 3, parentId: ax.id }, {});
+  const sg = createObject('segment', { p1: { x: 10, y: 0 }, p2: { x: 15, y: 1 } }, {});
+  const pl = createObject('parline', { line: { id: sg.id, part: 'line' }, through: { x: 12.5, y: 2 }, kind: 'parallel', parallels: 1 }, {});
+  const pp = createObject('parline', { line: { id: sg.id, part: 'line' }, through: { x: 12.5, y: 0.5 }, kind: 'perpendicular', anchor: 'centre', length: 3 }, {});
+  const an = createObject('angle', { v: { x: 10, y: 4 }, a: { x: 13, y: 4 }, b: { x: 11, y: 6 }, fillOpacity: 0.5, label: '$\\theta$', labelGap: 0.3 }, {});
+  const tx = createObject('text', { x: 18, y: 4, text: 'Boxed $x^2$', font: 'sans', bg: '#fff3c4', border: '#c0392b' }, {});
+  const nl = createObject('numberline', { x: 10, y: -4, ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#c0392b' }, { left: '', leftType: 'open', right: '1', rightType: 'open', height: 0.9, colour: '#1c64f2' }] }, {});
+  const tr = createObject('tree', { x: 0, y: -8, stages: 2, outcomes1: 'Red, Blue', probs1: '3/7, 4/7', outcomes2: 'Red, Blue', probs2: '2/6, 4/6\n3/6, 3/6', spreads: [3, 1.2], gaps: [0, 1.4] }, {});
+  migrateObject(tr);
+  const cu = createObject('cuboid', { d: 6 }, { at: [20, -6] });
+  ok(TYPES.tree.render(tr, makeContext([tr])).some((p) => /frac/.test(p.text || '')), 'tree fractions auto-format');
+  scenes.push({ name: 'new features 3', objs: [ax, fn, tg, nm, sg, pl, pp, an, tx, nl, tr, cu] });
 }
 
 // night theme: recolour a template and export with background

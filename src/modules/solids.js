@@ -15,6 +15,19 @@ const obliqueFields = () => [
   { key: 'depthScale', label: 'Depth scale', type: 'number', step: 0.05, min: 0.1 },
 ];
 
+/** Handle on a back corner: drag along the depth direction to make the solid deeper or shallower. */
+function depthHandle(o, front) {
+  const dir = dirDeg(o.angle ?? 35), ds = o.depthScale ?? 0.5;
+  return {
+    p: add(front, mul(dir, o.d * ds)), free: true, data: true,
+    set: (o2, p, m) => {
+      const along = (p[0] - front[0]) * dir[0] + (p[1] - front[1]) * dir[1];
+      const d = along / ds;
+      o2.d = Math.max(0.2, m?.shift ? Math.round(d * 100) / 100 : Math.round(d * 2) / 2);
+    },
+  };
+}
+
 function face(pts, o) { return { k: 'path', pts, closed: true, color: 'none', ...F(o), fillable: true, part: 'faces' }; }
 function edges(list, o, dashed = false) { return list.map((pts) => ({ k: 'path', pts, ...S(o), dash: dashed ? 'dashed' : o.dash, part: dashed ? 'hidden' : 'edges' })); }
 
@@ -38,7 +51,7 @@ registerType({
     out.push(sideLabel(A, B, o.wLabel, -1, t, 0.12, 'wlabel'), sideLabel(Dp, A, o.hLabel, -1, t, 0.12, 'hlabel'), sideLabel(B, B2, o.dLabel, -1, t, 0.12, 'dlabel'));
     return out.filter(Boolean);
   },
-  handles: (o) => [{ p: [o.x + o.w, o.y + o.h], set: (o2, [x, y]) => { o2.w = Math.max(0.2, x - o2.x); o2.h = Math.max(0.2, y - o2.y); } }],
+  handles: (o) => [{ p: [o.x + o.w, o.y + o.h], set: (o2, [x, y]) => { o2.w = Math.max(0.2, x - o2.x); o2.h = Math.max(0.2, y - o2.y); } }, depthHandle(o, [o.x + o.w, o.y + o.h])],
 });
 
 // ------------------------------------------------------------------ TRIANGULAR PRISM
@@ -71,7 +84,7 @@ registerType({
     out.push(sideLabel(A, B, o.wLabel, -1, t, 0.12, 'wlabel'), sideLabel(B, B2, o.dLabel, -1, t, 0.12, 'dlabel'));
     return out.filter(Boolean);
   },
-  handles: (o) => [{ p: [o.x + o.w, o.y], set: (o2, [x]) => { o2.w = Math.max(0.2, x - o2.x); } }, { p: [o.x + o.w * o.apex, o.y + o.h], set: (o2, [x, y]) => { o2.h = Math.max(0.2, y - o2.y); o2.apex = (x - o2.x) / o2.w; } }],
+  handles: (o) => [{ p: [o.x + o.w, o.y], set: (o2, [x]) => { o2.w = Math.max(0.2, x - o2.x); } }, { p: [o.x + o.w * o.apex, o.y + o.h], set: (o2, [x, y]) => { o2.h = Math.max(0.2, y - o2.y); o2.apex = (x - o2.x) / o2.w; } }, depthHandle(o, [o.x + o.w, o.y])],
 });
 
 // ------------------------------------------------------------------ CYLINDER
@@ -166,7 +179,7 @@ registerType({
     out.push(sideLabel(A, B, o.wLabel, -1, t, 0.12, 'wlabel'), sideLabel(B, B2, o.dLabel, -1, t, 0.12, 'dlabel'));
     return out.filter(Boolean);
   },
-  handles: (o) => [{ p: [o.x + o.w, o.y], set: (o2, [x]) => { o2.w = Math.max(0.2, x - o2.x); } }],
+  handles: (o) => [{ p: [o.x + o.w, o.y], set: (o2, [x]) => { o2.w = Math.max(0.2, x - o2.x); } }, depthHandle(o, [o.x + o.w, o.y])],
 });
 
 // ------------------------------------------------------------------ SPHERE / HEMISPHERE

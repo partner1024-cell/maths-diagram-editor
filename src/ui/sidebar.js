@@ -56,7 +56,8 @@ export class Sidebar {
       if (!this.thumbCache.has(key)) {
         try { this.thumbCache.set(key, thumbnailSVG(this.editor.instantiate(t, [0, 0]))); } catch (e) { console.warn(e); this.thumbCache.set(key, ''); }
       }
-      return `<button data-tpl="${i}" class="mde-tpl" title="${esc(t.name)}"><div class="thumb">${this.thumbCache.get(key)}</div><span>${esc(t.name)}</span></button>`;
+      const bg = this.editor.store.settings.background || '#ffffff';
+      return `<button data-tpl="${i}" class="mde-tpl" title="Add: ${esc(t.name)}"><div class="thumb" style="background:${bg}">${this.thumbCache.get(key)}</div><span>${esc(t.name)}</span></button>`;
     }).join('');
     this.host.innerHTML = `
       <nav class="mde-tabs">${tabs}</nav>

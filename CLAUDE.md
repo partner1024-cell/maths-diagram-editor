@@ -69,7 +69,7 @@ This is why the preview matches the compiled LaTeX. Never draw something in only
   - Two-point tools can also be made by press-and-drag.
   - Always create objects through `api.create` / `editor.createObj` so palette themes apply.
 - **Colours** – new objects take their colours from `STYLE_DEFAULTS` (set from the settings). Palette themes recolour the diagram with `makeRecolour` (direct mapping, then nearest hue / lightness, and greys flip between light and dark). Templates are built in Classic colours and then recoloured to the current theme.
-- **Charts** store structured data (`rows`/`series`, `classes`, `slices`, `boxes`, `pts`) shown as tables in the panel. Their `migrate` functions convert the old text formats, which templates still use.
+- **Charts** store structured data (`rows`/`series`, `classes`, `slices`, `boxes`, `pts`; frequency tree `total`/`first`/`second`; stem and leaf takes comma-separated `values`/`values2`) shown as tables in the panel. Their `migrate` functions convert the old text formats, which templates still use.
 - **Snapping** is always to whole units, plus optional sub-dots (`settings.subGrid`: ½, ⅓, ¼, 0.1). Pie boundaries snap to `settings.angleSnap` degrees. Shift turns snapping off.
 
 ## Conventions
