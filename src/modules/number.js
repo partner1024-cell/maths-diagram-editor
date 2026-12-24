@@ -2,7 +2,7 @@
 // probability tree diagrams (with blanks for pupils to fill in).
 import { registerType, MODULES, TYPES } from '../core/registry.js';
 import { parseList, fmtNum, sub, norm, perp, mul, add } from '../core/geom.js';
-import { strokeFields, textFields, posFields, strokeDefaults, textDefaults, S, T, labelOffset, axisEndFields, axisArrow } from './common.js';
+import { strokeFields, textFields, posFields, strokeDefaults, textDefaults, S, T, labelOffset, axisEndFields, axisArrow, addChartTitle } from './common.js';
 
 const at = (a) => a?.at ?? [0, 0];
 const numLabel = (v) => (v < 0 ? `$${fmtNum(v, 4)}$` : fmtNum(v, 4));
@@ -99,12 +99,18 @@ function vennGeometry(o) {
 }
 
 registerType({
-  type: 'venn', label: 'Venn diagram',
+  type: 'venn', label: 'Venn diagram', dataFirst: true, optionsTitle: 'Venn diagram',
   defaults: (a) => ({
     x: at(a)[0], y: at(a)[1], r: 1.6, sets: a?.sets ?? 2, nameA: 'A', nameB: 'B', nameC: 'C', universe: 'ξ', showBox: true,
     vA: '', vB: '', vC: '', vAB: '', vAC: '', vBC: '', vABC: '', vout: '', fills: {}, shadeColour: '#9ecae1', ...strokeDefaults, ...textDefaults,
   }),
   fields: (o) => [
+    { type: 'heading', label: 'Fill regions' },
+    { type: 'button', icon: '🪣', label: 'Paint bucket', note: 'Click a region to fill it, click again to clear', run: (x, ed) => ed.togglePaint(x.id, x.shadeColour), toggleOn: (x, ed) => ed.paint?.id === x.id },
+    { key: 'shadeColour', label: 'Colour', type: 'color', none: false },
+    { key: 'shadeOpacity', label: 'Opacity', type: 'slider', min: 0.05, max: 1, step: 0.05, fallback: 1 },
+    { type: 'button', label: 'Clear all fills', action: (x) => { x.fills = {}; } },
+    { type: 'heading', label: 'Venn diagram' },
     ...posFields('x', 'y', 'Centre'),
     { key: 'sets', label: 'Number of sets', type: 'select', options: [[2, '2 sets'], [3, '3 sets']], numeric: true },
     { key: 'r', label: 'Circle radius (cm)', type: 'number', step: 0.1, min: 0.3 },
@@ -113,11 +119,6 @@ registerType({
     { key: 'universe', label: 'Universal set label', type: 'text' },
     { type: 'heading', label: 'Region contents (numbers, elements or blank)' },
     ...(o.sets === 3 ? REGIONS3 : REGIONS2).map(([k, l]) => ({ key: `v${k}`, label: l, type: 'text' })),
-    { type: 'heading', label: 'Fill regions' },
-    { type: 'button', icon: '🪣', label: 'Paint bucket', note: 'Click a region to fill it, click again to clear', run: (x, ed) => ed.togglePaint(x.id, x.shadeColour), toggleOn: (x, ed) => ed.paint?.id === x.id },
-    { key: 'shadeColour', label: 'Colour', type: 'color', none: false },
-    { key: 'shadeOpacity', label: 'Opacity', type: 'slider', min: 0.05, max: 1, step: 0.05, fallback: 1 },
-    { type: 'button', label: 'Clear all fills', action: (x) => { x.fills = {}; } },
     ...strokeFields(), ...textFields(),
   ],
   render(o) {
@@ -294,7 +295,7 @@ const NUMBER = ({
       label: 'Venn diagram (3 sets)', icon: '⛬', steps: ['place', 'place'], hint: ['Click one corner of the universal set box', 'Click the opposite corner'],
       make: ([a, b], api) => { const w = Math.abs(b.w[0] - a.w[0]); return w >= 2 ? api.create('venn', { x: (a.w[0] + b.w[0]) / 2, y: (a.w[1] + b.w[1]) / 2, r: Math.round((w / 4.2) * 10) / 10, sets: 3 }) : null; },
     },
-    { label: 'Tree diagram', icon: '⋔', steps: ['place'], hint: ['Click where the tree starts'], make: ([a], api) => api.create('tree', { x: a.w[0], y: a.w[1] }) },
+    { label: 'Tree diagram', icon: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12L10.5 6.5M3 12L10.5 17.5M12.5 6.5L20.5 3.5M12.5 6.5L20.5 9.5M12.5 17.5L20.5 14.5M12.5 17.5L20.5 20.5"/></svg>', steps: ['place'], hint: ['Click where the tree starts'], make: ([a], api) => api.create('tree', { x: a.w[0], y: a.w[1] }) },
   ],
   templates: [
     { name: 'Inequality −2 < x ≤ 3', build: () => [{ type: 'numberline', props: { ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#e02424' }] } }] },
@@ -310,6 +311,9 @@ const NUMBER = ({
     { name: 'Tree diagram (3 coins)', build: () => [{ type: 'tree', props: { stages: 3, outcomes1: 'H, T', outcomes2: 'H, T', outcomes3: 'H, T', probs1: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs2: '$\\frac{1}{2}$, $\\frac{1}{2}$', probs3: '$\\frac{1}{2}$, $\\frac{1}{2}$', branch: 2.2, spread: 1.2, showResults: true } }] },
   ],
 });
+
+// Venn and tree diagrams can have a title too
+for (const t of ['venn', 'tree']) addChartTitle(TYPES[t]);
 
 // number lines and inequalities live in Basic; Venn diagrams and tree diagrams in Charts
 {

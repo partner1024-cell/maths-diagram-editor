@@ -18,6 +18,7 @@ export const ICONS = {
   forward: svg('<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>'),
   backward: svg('<path d="M12 5v14"/><path d="m6 13 6 6 6-6"/>'),
   back: svg('<rect x="4" y="4" width="12" height="12" rx="1.5"/><path d="M20 8v11a1 1 0 0 1-1 1H8" /><rect x="8" y="8" width="12" height="12" rx="1.5" fill="currentColor" fill-opacity=".25" stroke="none"/>'),
+  group: svg('<rect x="2.5" y="2.5" width="19" height="19" rx="2" stroke-dasharray="3 2.4"/><rect x="6" y="6" width="7" height="7" rx="1"/><circle cx="15.5" cy="15.5" r="3.3"/>'),
   duplicate: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   delete: svg('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>'),
   layers: svg('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
@@ -33,6 +34,9 @@ export const ICONS = {
   flipH: svg('<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7 3 17h6z"/><path d="M15 7l6 10h-6z" fill="currentColor" fill-opacity=".25"/>'),
   flipV: svg('<path d="M3 12h18" stroke-dasharray="2 2.5"/><path d="M7 9 17 3v6z"/><path d="M7 15l10 6v-6z" fill="currentColor" fill-opacity=".25"/>'),
   axes: svg('<path d="M12 21V4"/><path d="m9.5 6.5 2.5-2.5 2.5 2.5"/><path d="M3 13h17"/><path d="m17.5 10.5 2.5 2.5-2.5 2.5"/><path d="M7 11.5v3M16 11.5v3M10.5 8h3M10.5 18h3" opacity=".5"/>'),
+  pen: svg('<path d="M4 20l1.2-4.6L15.8 4.8a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M14 6.5l3.5 3.5"/>'),
+  bucket: svg('<path d="M5 11l6.5-6.5 7 7L12 18a2 2 0 0 1-2.8 0L5 13.8a2 2 0 0 1 0-2.8z"/><path d="M5.5 11.5h12.8"/><path d="M20 15.5c0 1.1-.7 2-1.5 2s-1.5-.9-1.5-2 1.5-3 1.5-3 1.5 1.9 1.5 3z" fill="currentColor"/>'),
+  textcol: svg('<path d="M6.5 18 12 4l5.5 14"/><path d="M8.4 13.2h7.2"/>'),
   fn: svg('<path d="M3 18c3 0 4-12 9-12s5 8 9 8" /><path d="M3 21h18" opacity=".35"/>'),
 };
 

@@ -6,8 +6,9 @@ import { registerType, registerModule } from '../core/registry.js';
 import { add, sub, mul, norm, polar, angDeg, signedArea, dist, norm360, dirDeg, mid, fmtNum } from '../core/geom.js';
 import {
   strokeDefaults, fillDefaults, textDefaults, S, F, T, slot, slotHandle, shiftSlot, STYLE_DEFAULTS, mapSlot, mapAngle, FONT_OPTIONS,
-  labelPrim, angleMarker, tickMarks, parallelMarks, sideLabel, midArrow, labelOffset, LABEL_POS, MARK_OPTIONS,
+  labelPrim, angleMarker, tickMarks, parallelMarks, sideLabel, midArrow, labelOffset, LABEL_POS, MARK_OPTIONS, fontCm,
 } from './common.js';
+import { layoutLabel } from '../core/mathjax.js';
 
 const at = (a) => a?.at ?? [0, 0];
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -42,9 +43,10 @@ registerType({
     { key: 'label', label: 'Label', type: 'text' },
     { key: 'style', label: 'Marker', type: 'segmented', options: POINT_STYLES },
     { key: 'size', label: 'Marker size', type: 'slider', min: 0.5, max: 5, step: 0.25 },
-    { type: 'row', label: 'Position', show: (o) => !o.mid, fields: [{ key: 'x', label: 'x', type: 'number', step: 0.1 }, { key: 'y', label: 'y', type: 'number', step: 0.1 }] },
+    { key: 'on', label: 'Stuck to the line / graph (drag it along)', type: 'toggle', show: (o) => !!o.on },
+    { type: 'row', label: 'Position', show: (o) => !o.mid && !o.on, fields: [{ key: 'x', label: 'x', type: 'number', step: 0.1 }, { key: 'y', label: 'y', type: 'number', step: 0.1 }] },
   ],
-  pos: (o, ctx) => (o.mid ? mid(ctx.pt(o.mid[0]), ctx.pt(o.mid[1])) : [o.x, o.y]),
+  pos: (o, ctx) => (o.mid ? mid(ctx.pt(o.mid[0]), ctx.pt(o.mid[1])) : o.on ? ctx.pt(o) : [o.x, o.y]),
   points(o, ctx) { return { p: this.pos(o, ctx) }; },
   slotPathOf: (part, o) => (part === 'p' && !o.mid ? '' : null),
   render(o, ctx) {
@@ -390,6 +392,7 @@ registerType({
   translate: (o, dx, dy) => { shiftSlot(o.c, dx, dy); shiftSlot(o.through, dx, dy); },
   transform(o, T) {
     mapSlot(o.c, T); mapSlot(o.through, T);
+    if (T.sx != null) { const k = Math.sqrt(Math.abs(T.sx * T.sy)); o.r = Math.round(o.r * k * 1000) / 1000; o.tangentLength = Math.round((o.tangentLength || 2) * k * 100) / 100; }
     o.points = String(o.points || '').split('\n').map((l) => { const m = /^(\S+)\s+(-?[\d.]+)(.*)$/.exec(l.trim()); return m ? `${m[1]} ${Math.round(norm360(mapAngle(+m[2], T)))}${m[3]}` : l; }).join('\n');
     o.radiusAngle = Math.round(norm360(mapAngle(o.radiusAngle, T)));
   },
@@ -450,6 +453,7 @@ registerType({
   translate: (o, dx, dy) => shiftSlot(o.c, dx, dy),
   transform(o, T) {
     mapSlot(o.c, T);
+    if (T.sx != null) { o.r = Math.round(o.r * Math.sqrt(Math.abs(T.sx * T.sy)) * 1000) / 1000; o.start = Math.round(norm360(mapAngle(o.start, T))); o.end = Math.round(norm360(mapAngle(o.end, T))); return; }
     if (T.rot != null) { o.start = Math.round(norm360(o.start + T.rot)); o.end = Math.round(norm360(o.end + T.rot)); } else { const s0 = o.start; o.start = Math.round(norm360(mapAngle(o.end, T))); o.end = Math.round(norm360(mapAngle(s0, T))); }
   },
 });
@@ -567,6 +571,8 @@ registerType({
     if (o.kind === 'perpendicular') d = [-d[1], d[0]];
     const len = o.length > 0 ? +o.length : dist(L[0], L[1]);
     const P = ctx.pt(o.through);
+    // dragged ends (s1, s2 = distances from the clicked point along the line) win over length / anchor
+    if (o.s1 != null && o.s2 != null) { const a = add(P, mul(d, +o.s1)), b = add(P, mul(d, +o.s2)); return { L, d, P, a, b, len: Math.abs(o.s2 - o.s1) || 0.01 }; }
     const a = o.anchor === 'start' ? P : sub(P, mul(d, len / 2)), b = add(a, mul(d, len));
     return { L, d, P, a, b, len };
   },
@@ -604,16 +610,22 @@ registerType({
   handles(o, ctx) {
     const g = this.geo(o, ctx);
     if (!g) return [];
-    return [slotHandle(o, 'through', ctx), {
-      p: g.b, free: true,
+    // each end can be dragged along the line (snaps to ½ cm; Shift = any length)
+    const sOf = (q) => (q[0] - g.P[0]) * g.d[0] + (q[1] - g.P[1]) * g.d[1];
+    const end = (which) => ({
+      p: which === 1 ? g.a : g.b, free: true, data: true,
       set: (o2, p, m) => {
-        const along = (p[0] - g.a[0]) * g.d[0] + (p[1] - g.a[1]) * g.d[1];
-        let L = o.anchor === 'start' ? along : 2 * ((p[0] - g.P[0]) * g.d[0] + (p[1] - g.P[1]) * g.d[1]);
-        L = m?.shift ? Math.round(L * 100) / 100 : Math.round(L * 2) / 2;
-        o2.length = Math.max(0.5, L);
+        let s = sOf(p);
+        s = m?.shift ? Math.round(s * 100) / 100 : Math.round(s * 2) / 2;
+        const s1 = o2.s1 ?? sOf(g.a), s2 = o2.s2 ?? sOf(g.b);
+        if (which === 1) { o2.s1 = Math.min(s, s2 - 0.25); o2.s2 = s2; } else { o2.s2 = Math.max(s, s1 + 0.25); o2.s1 = s1; }
+        o2.length = Math.round((o2.s2 - o2.s1) * 100) / 100;
       },
-    }];
+    });
+    return [slotHandle(o, 'through', ctx), end(1), end(2)];
   },
+  // typing a length or choosing where the point sits puts the ends back to match
+  onSet(n, path) { if (path === 'length' || path === 'anchor') { n.s1 = null; n.s2 = null; } },
   translate: (o, dx, dy) => shiftSlot(o.through, dx, dy),
   transform: (o, T0) => mapSlot(o.through, T0),
 });
@@ -621,15 +633,24 @@ registerType({
 // ------------------------------------------------------------------ TEXT
 registerType({
   type: 'text', label: 'Text',
-  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, italic: false, font: '', bg: 'none', border: 'none', ...textDefaults }),
+  defaults: (a) => ({ x: at(a)[0], y: at(a)[1], text: a?.text ?? 'Text', anchor: 'center', rotate: 0, bold: false, italic: false, font: '', bg: 'none', border: 'none', wrap: false, width: null, align: 'center', ...textDefaults }),
   fields: [
     { key: 'text', label: 'Text (use $...$ for maths, e.g. $x^2$)', type: 'textarea', rows: 2 },
+    { key: 'wrap', label: 'Wrap the text at a fixed width (drag the handle on its right edge)', type: 'toggle' },
+    { key: 'width', label: 'Width (cm)', type: 'number', step: 0.5, min: 0.5, show: (o) => o.wrap },
+    { key: 'align', label: 'Line alignment', type: 'segmented', options: [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], fallback: 'center', show: (o) => o.wrap || String(o.text).includes('\n') },
     { key: 'rotate', label: 'Rotate (°)', type: 'slider', min: -180, max: 180, step: 5 },
   ],
-  render: (o) => [{ k: 'text', p: [o.x, o.y], text: o.text, anchor: o.anchor, rotate: o.rotate, bold: o.bold, ...T(o), part: 'text' }],
+  render: (o) => [{ k: 'text', p: [o.x, o.y], text: o.text, anchor: o.anchor, rotate: o.rotate, bold: o.bold, ...T(o), width: o.wrap ? o.width : undefined, align: o.align, part: 'text' }],
   partName: () => 'Text',
   textKey: () => 'text',
-  handles: () => [],
+  // right-hand edge: drag to set the width – the text wraps to fit (it stays centred on its position)
+  handles: (o) => {
+    const fs = fontCm(o.fontSize);
+    const w = o.wrap && o.width ? o.width : layoutLabel(o.text, { bold: o.bold, italic: o.italic, font: o.font }, null).W * fs;
+    return [{ p: [o.x + w / 2 + 0.05, o.y], set: (o2, p) => { o2.wrap = true; o2.width = Math.max(0.5, Math.round((p[0] - o.x - 0.05) * 2 * 10) / 10); } }];
+  },
+  onSet(n, path) { if (path === 'wrap' && n.wrap && !n.width) n.width = Math.max(2, Math.round(layoutLabel(n.text, {}, null).W * fontCm(n.fontSize) * 2) / 2); },
   transform: (o, T) => { mapSlot(o, T); if (T.rot != null) o.rotate = Math.round(((o.rotate || 0) + T.rot + 540) % 360 - 180); },
 });
 
@@ -670,7 +691,8 @@ registerType({
   defaults: (a) => ({ x: at(a)[0] - 4, y: at(a)[1] - 3, cols: 8, rows: 6, cell: 1, style: 'squares', minorDiv: 0, color: STYLE_DEFAULTS.grid, lw: 0.4, dash: 'solid' }),
   fields: [
     { key: 'style', label: 'Style', type: 'segmented', options: [['squares', 'Squares'], ['graph', 'Graph paper'], ['dots', 'Dots'], ['isometric', 'Isometric']] },
-    { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.style === 'graph' },
+{ key: 'minorDivX', label: 'Vertical minor lines: divisions across each square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivX ?? o.minorDiv ?? 5, show: (o) => o.style === 'graph' },
+    { key: 'minorDivY', label: 'Horizontal minor lines: divisions up each square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivY ?? o.minorDiv ?? 5, show: (o) => o.style === 'graph' },
     { type: 'row', label: 'Size', fields: [{ key: 'cols', label: 'Columns', type: 'number', min: 1, step: 1 }, { key: 'rows', label: 'Rows', type: 'number', min: 1, step: 1 }] },
     { key: 'cell', label: 'Square size (cm)', type: 'number', step: 0.1, min: 0.1 },
   ],
@@ -690,9 +712,9 @@ registerType({
       return out;
     }
     if (o.style === 'graph') {
-      const m = Math.max(2, o.minorDiv || 5), c = o.cell / m;
-      for (let i = 0; i <= o.cols * m; i++) if (i % m) out.push({ k: 'path', pts: [[o.x + i * c, o.y], [o.x + i * c, o.y + H]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
-      for (let j = 0; j <= o.rows * m; j++) if (j % m) out.push({ k: 'path', pts: [[o.x, o.y + j * c], [o.x + W, o.y + j * c]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
+      const mx = Math.max(2, o.minorDivX ?? o.minorDiv ?? 5), my = Math.max(2, o.minorDivY ?? o.minorDiv ?? 5), cx = o.cell / mx, cy = o.cell / my;
+      for (let i = 0; i <= o.cols * mx; i++) if (i % mx) out.push({ k: 'path', pts: [[o.x + i * cx, o.y], [o.x + i * cx, o.y + H]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
+      for (let j = 0; j <= o.rows * my; j++) if (j % my) out.push({ k: 'path', pts: [[o.x, o.y + j * cy], [o.x + W, o.y + j * cy]], ...S(o), lw: o.lw * 0.5, part: 'minor' });
     }
     for (let i = 0; i <= o.cols; i++) out.push({ k: 'path', pts: [[o.x + i * o.cell, o.y], [o.x + i * o.cell, o.y + H]], ...S(o), part: 'grid' });
     for (let j = 0; j <= o.rows; j++) out.push({ k: 'path', pts: [[o.x, o.y + j * o.cell], [o.x + W, o.y + j * o.cell]], ...S(o), part: 'grid' });
@@ -725,7 +747,7 @@ const TOOLS = [
   {
     label: 'Point', icon: '•', steps: ['ptg'], hint: ['Click to place a point – on a set of axes it snaps to the grid, graphs and where they cross (hold Shift to place it freely)'],
     // on a set of axes the point belongs to the graph (graph coordinates); elsewhere it is a free point
-    make: ([a], api) => (a.kind === 'g' ? api.create('gpoint', { axesId: a.axesId, x: a.g[0], y: a.g[1], label: api.nextLetter() }) : api.create('point', { x: a.w[0], y: a.w[1], label: api.nextLetter() })),
+    make: ([a], api) => (a.kind === 'g' ? api.create('gpoint', { axesId: a.axesId, x: a.g[0], y: a.g[1], onFn: a.onFn || null, label: api.nextLetter() }) : api.create('point', { x: a.w[0], y: a.w[1], ...(a.slot?.on ? { on: a.slot.on } : {}), label: api.nextLetter() })),
   },
   {
     label: 'Midpoint', icon: '⊷', steps: ['pt', 'pt'], hint: ['Click the first point', 'Click the second point'],
@@ -838,6 +860,10 @@ const preset = (label, icon, args) => ({ label, icon, steps: ['place'], hint: [`
 
 // ------------------------------------------------------------------ TEMPLATES
 const poly = (pts, extra = {}, vextra = []) => ({ type: 'polygon', props: { vertices: pts.map((p, i) => vertex(p, i, vextra[i] || {})), ...extra } });
+// circle theorem helpers: a circle (ref 'c', centre O, radius 2.5) and angles between its points
+const CIRC = (points, chords, extra = {}) => ({ type: 'circle', ref: 'c', props: { c: slot(0, 0), r: 2.5, points, chords, centreLabel: 'O', ...extra } });
+const CP = (part) => ({ x: 0, y: 0, ref: { id: '@c', part } });
+const ANG = (a, v, b, label, extra = {}) => ({ type: 'angle', props: { a: CP(`pt:${a}`), v: CP(v === 'O' ? 'c' : `pt:${v}`), b: CP(`pt:${b}`), label, armA: false, armB: false, ...extra } });
 const seg = (a, b, extra = {}) => ({ type: 'segment', props: { p1: slot(...a), p2: slot(...b), ...extra } });
 
 // Basic: everything you construct by clicking (points, lines, angles, text, grid ...)
@@ -868,14 +894,64 @@ registerModule({
         { type: 'angle', props: { l1: { id: '@l2', part: 'line' }, l2: { id: '@t', part: 'line' }, which: 2, label: '$x$' } },
       ],
     },
+    // ---- GCSE circle theorems (points on the circle can be dragged round it)
     {
-      name: 'Angle at the centre', build: () => [
-        { type: 'circle', ref: 'c', props: { c: slot(0, 0), r: 2.5, points: 'A 210\nB 330\nC 100', chords: 'AC, BC, OA, OB', centreLabel: 'O' } },
-        { type: 'angle', props: { a: { x: 0, y: 0, ref: { id: '@c', part: 'pt:A' } }, v: { x: 0, y: 0, ref: { id: '@c', part: 'c' } }, b: { x: 0, y: 0, ref: { id: '@c', part: 'pt:B' } }, label: '$2x$', r: 0.5 } },
-        { type: 'angle', props: { a: { x: 0, y: 0, ref: { id: '@c', part: 'pt:A' } }, v: { x: 0, y: 0, ref: { id: '@c', part: 'pt:C' } }, b: { x: 0, y: 0, ref: { id: '@c', part: 'pt:B' } }, label: '$x$', r: 0.7 } },
+      name: 'Circle theorem: angle at the centre', build: () => [
+        CIRC('A 210\nB 330\nC 100', 'AC, BC, OA, OB'),
+        ANG('A', 'O', 'B', '$2x$', { r: 0.5 }), ANG('A', 'C', 'B', '$x$', { r: 0.7 }),
       ],
     },
-    { name: 'Tangent & radius', build: () => [{ type: 'circle', props: { c: slot(0, 0), r: 2, points: 'T 60\nA 200', chords: 'OT, OA', tangents: 'T', tangentLength: 2.5 } }] },
+    {
+      name: 'Circle theorem: angle in a semicircle', build: () => [
+        CIRC('A 180\nB 0\nC 65', 'AB, AC, BC'),
+        ANG('B', 'C', 'A', '', { mark: 'right', r: 0.35 }),
+      ],
+    },
+    {
+      name: 'Circle theorem: angles in the same segment', build: () => [
+        CIRC('A 205\nB 335\nC 60\nD 125', 'AC, BC, AD, BD'),
+        ANG('A', 'C', 'B', '$x$', { r: 0.7 }), ANG('A', 'D', 'B', '$x$', { r: 0.7 }),
+      ],
+    },
+    {
+      name: 'Circle theorem: cyclic quadrilateral', build: () => [
+        CIRC('A 200\nB 320\nC 40\nD 130', 'AB, BC, CD, DA'),
+        ANG('B', 'A', 'D', '$x$', { r: 0.55 }), ANG('D', 'C', 'B', '$180^\\circ - x$', { r: 0.55 }),
+      ],
+    },
+    {
+      name: 'Circle theorem: tangent and radius', build: () => [
+        CIRC('T 90', 'OT', { tangents: 'T', tangentLength: 2.5 }),
+        { type: 'angle', props: { a: CP('c'), v: CP('pt:T'), b: { x: 2, y: 2.5 }, label: '', mark: 'right', r: 0.35, armA: false, armB: false } },
+      ],
+    },
+    {
+      name: 'Circle theorem: two tangents from a point', build: () => [
+        CIRC('A 60\nB 300', 'OA, OB'),
+        { type: 'segment', props: { p1: CP('pt:A'), p2: { x: 5, y: 0 }, ticks: 1 } },
+        { type: 'segment', props: { p1: CP('pt:B'), p2: { x: 5, y: 0 }, ticks: 1 } },
+        { type: 'point', props: { x: 5, y: 0, label: 'P', labelPos: 'right' } },
+        { type: 'angle', props: { a: CP('c'), v: CP('pt:A'), b: { x: 5, y: 0 }, label: '', mark: 'right', r: 0.3, armA: false, armB: false } },
+        { type: 'angle', props: { a: { x: 5, y: 0 }, v: CP('pt:B'), b: CP('c'), label: '', mark: 'right', r: 0.3, armA: false, armB: false } },
+      ],
+    },
+    {
+      name: 'Circle theorem: perpendicular bisects a chord', build: () => [
+        CIRC('A 210\nB 330', ''),
+        { type: 'segment', props: { p1: CP('pt:A'), p2: { x: 0, y: -1.25 }, ticks: 1 } },
+        { type: 'segment', props: { p1: { x: 0, y: -1.25 }, p2: CP('pt:B'), ticks: 1 } },
+        { type: 'segment', props: { p1: CP('c'), p2: { x: 0, y: -1.25 } } },
+        { type: 'point', props: { x: 0, y: -1.25, label: 'M', labelPos: 'below', size: 0 } },
+        { type: 'angle', props: { a: CP('c'), v: { x: 0, y: -1.25 }, b: CP('pt:B'), label: '', mark: 'right', r: 0.3, armA: false, armB: false } },
+      ],
+    },
+    {
+      name: 'Circle theorem: alternate segment', build: () => [
+        CIRC('A 270\nB 30\nC 150', 'AB, BC, CA', { tangents: 'A', tangentLength: 3 }),
+        { type: 'angle', props: { a: { x: 3, y: -2.5 }, v: CP('pt:A'), b: CP('pt:B'), label: '$x$', r: 0.6, armA: false, armB: false } },
+        ANG('A', 'C', 'B', '$x$', { r: 0.6 }),
+      ],
+    },
     { name: 'Sector (arc length)', build: () => [{ type: 'arc', props: { c: slot(0, 0), r: 4, start: 20, end: 95, angleLabel: '$75^\\circ$', radiusLabel: '8 cm', centreLabel: 'O', fillOpacity: 0.3 } }] },
     { name: 'Compound area', build: () => [poly([[0, 0], [6, 0], [6, 2], [2.5, 2], [2.5, 4.5], [0, 4.5]], { fillOpacity: 0.2, showLabels: false }, [{ side: '12 cm', mark: 'right' }, { side: '4 cm', mark: 'right' }, { side: '', mark: 'right' }, { side: '' }, { side: '', mark: 'right' }, { side: '9 cm', mark: 'right' }])] },
     { name: 'Trapezium area', build: () => [poly([[0, 0], [6, 0], [4.5, 3], [1.2, 3]], { showLabels: false, fillOpacity: 0.2 }, [{ side: '14 cm', arrows: 1 }, {}, { side: '8 cm', arrows: 1 }, {}]), seg([1.2, 3], [1.2, 0], { dash: 'dashed', label: '5 cm' })] },
@@ -904,3 +980,14 @@ registerModule({
 });
 
 void LETTERS; void free;
+
+// ------------------------------------------------------------------ GROUP
+// A group draws nothing itself: the objects inside it move, turn and resize together.
+registerType({
+  type: 'group', label: 'Group',
+  defaults: () => ({ name: 'Group' }),
+  fields: [{ type: 'help', label: 'Everything in this group moves, turns and resizes together. Use the group button in the top bar to ungroup it, or open the selection pane to edit one object inside.' }],
+  render: () => [],
+  translate: () => {},
+  transform: () => {},
+});

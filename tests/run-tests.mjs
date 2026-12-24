@@ -40,12 +40,21 @@ for (const m of MODULES) {
     if (needsAxes) objs.push(ax);
     const W = [[-2, -1], [3, 2], [0, 3], [-1, 1]];
     const pk = (i) => ({ kind: 'pt', slot: { x: W[i][0], y: W[i][1] }, w: W[i], axesId: ax.id, g: [W[i][0] + 1, W[i][1] + 2] });
-    const kinds = Array.isArray(tool.steps) ? tool.steps : ['x', 'x', 'x'];
+    const kinds = Array.isArray(tool.steps) ? tool.steps : tool.steps === 'glines' ? ['gline', 'gline', 'gline'] : ['x', 'x', 'x'];
+    // region tools: two graphs on the axes (and the x-axis)
+    let gl = null;
+    if (kinds.includes('gline')) {
+      if (!objs.includes(ax)) objs.push(ax);
+      const f1 = createObject('function', { axesId: ax.id, expr: 'x^2-2' }, {}), f2 = createObject('function', { axesId: ax.id, expr: 'x+1' }, {});
+      objs.push(f1, f2);
+      gl = [{ id: f1.id }, { id: f2.id }, { id: ax.id, axis: 'x' }];
+    }
+    let gi = 0;
     // tools that start from an existing line or graph get one made for them
     let fn = null, seg = null;
     if (kinds.includes('curve')) { fn = createObject('function', { axesId: ax.id, expr: 'x^2-2' }, {}); if (!objs.includes(ax)) objs.push(ax); objs.push(fn); }
     if (kinds.includes('line')) { seg = createObject('segment', { p1: { x: -3, y: -3 }, p2: { x: 3, y: -2 } }, {}); objs.push(seg); }
-    const picks = kinds.map((k, i) => (k === 'curve' ? { kind: 'curve', fnId: fn.id, x: 1, w: [0, 0] } : k === 'line' ? { kind: 'line', ref: { id: seg.id, part: 'line' } } : pk(i)));
+    const picks = kinds.map((k, i) => (k === 'gline' ? { kind: 'gline', axesId: ax.id, ref: gl[gi++] } : k === 'curve' ? { kind: 'curve', fnId: fn.id, x: 1, w: [0, 0] } : k === 'line' ? { kind: 'line', ref: { id: seg.id, part: 'line' } } : pk(i)));
     const api = { create: (type, props, args = {}) => createObject(type, props, { at: [0, 0], ...args }), nextLetter: () => 'P', ctx: makeContext(objs) };
     void api;
     let made = tool.make(picks, api, { n: 5 });
@@ -122,7 +131,7 @@ for (const m of MODULES) {
   const nl = createObject('numberline', { x: 12, y: -4, ineqs: [{ left: '-2', leftType: 'open', right: '3', rightType: 'closed', height: 0.45, colour: '#e02424', drop: false }] }, {});
   ok(TYPES.numberline.render(nl, makeContext([nl])).filter((p) => p.part === 'ineq0' && p.k === 'path').length === 1, 'number line without drop lines');
   const objs = [ax, fn, g1, g2, g3, m1, m2, t1, t2, nl];
-  ok(/<path d="M[^"]*Q/.test(primsToSVG(objs.flatMap((o) => renderObject(o, makeContext(objs))))), 'matrix brackets drawn in SVG');
+  ok(/data-mml-node="mtable"/.test(primsToSVG(objs.flatMap((o) => renderObject(o, makeContext(objs))))), 'matrices drawn by MathJax');
   scenes.push({ name: 'matrices, fonts, graph parallels', objs });
   RENDER_OPTS.font = 'sans';
   const tex = sceneToTikz([t1, t2, m1], { standalone: true });
@@ -159,7 +168,7 @@ for (const m of MODULES) {
 
 // formulae, coloured box plots and bars, measured polygon labels, axes scale, boxed point labels
 {
-  const { TABS } = await import('../src/ui/keyboard.js');
+  const { TABS } = await import('../src/ui/maths-data.js');
   const fs = TABS.Formulae.filter((k) => k.ins);
   ok(fs.length > 50, 'formulae tab has the formulae');
   const texts = fs.map((k, i) => createObject('text', { x: (i % 3) * 9, y: -Math.floor(i / 3) * 1.6, text: `$${k.ins}$` }, {}));
@@ -175,6 +184,17 @@ for (const m of MODULES) {
   const pt = createObject('point', { x: 20, y: 0, label: 'P', bg: '#fff3c4', border: '#000000' }, {});
   ok(renderObject(pt, makeContext([pt]))[0].k === 'text', 'point label drawn under the point');
   scenes.push({ name: 'colours, measured polygon, boxed point', objs: [bp, hex, pt] });
+}
+
+// text boxes: new lines, word wrap at a width, padding and outline thickness
+{
+  const t1 = createObject('text', { x: 0, y: 0, text: 'First line\nSecond line with $\\frac{1}{2}$\n\nAfter a blank line', align: 'left' }, {});
+  const t2 = createObject('text', { x: 8, y: 0, wrap: true, width: 4, align: 'center', text: 'A long sentence that should wrap over several lines, with $x^2 + y^2 = r^2$ inside it.', bg: '#fff3c4', border: '#000000', pad: 6, borderW: 1.5 }, {});
+  const tex = sceneToTikz([t1, t2], {});
+  ok(/text width=4cm/.test(tex) && /align=center/.test(tex) && /inner sep=6pt/.test(tex) && /line width=1\.5pt/.test(tex) && /First line \\\\ Second/.test(tex), 'text box width, alignment, padding, outline');
+  const svg = primsToSVG([...renderObject(t1, makeContext([t1])), ...renderObject(t2, makeContext([t2]))]);
+  ok((svg.match(/style="color:/g) || []).length >= 7, 'text box lines drawn by MathJax');
+  scenes.push({ name: 'text boxes with wrapping', objs: [t1, t2] });
 }
 
 // night theme: recolour a template and export with background

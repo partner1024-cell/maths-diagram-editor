@@ -60,7 +60,23 @@ export function makeContext(objects) {
         const p = ctx.pointsOf(byId.get(slot.ref.id))[slot.ref.part];
         if (p) return p;
       }
+      if (slot.on) { const p = ctx.onPt(slot.on); if (p) return p; }
       return [slot.x ?? 0, slot.y ?? 0];
+    },
+    /** A point stuck to a line ({id, part, t}: t = 0…1 along it) or to a graph ({id, fx}: at that x). */
+    onPt(on) {
+      const o = byId.get(on.id);
+      if (!o || depth > 12) return null;
+      depth++;
+      try {
+        if (on.part) {
+          const L = ctx.line(on);
+          return L ? [L[0][0] + (L[1][0] - L[0][0]) * on.t, L[0][1] + (L[1][1] - L[0][1]) * on.t] : null;
+        }
+        const F = TYPES[o.type]?.curveFrame?.(o, ctx);
+        const y = F ? F.f(+on.fx) : NaN;
+        return isFinite(y) ? F.toW(+on.fx, y) : null;
+      } finally { depth--; }
     },
     /** true if the object or anything it sits inside is hidden */
     isHidden(obj) {
@@ -89,6 +105,10 @@ export function applyOverrides(prims, obj) {
     const o = ps[part];
     const p = { ...p0, part };
     if (obj.arrowSize != null && p.k === 'path') p.arrowSize = obj.arrowSize;
+    // object-wide line / text opacity (from the toolbar)
+    if (obj.lineOpacity != null && p.k !== 'text' && p.k !== 'hit') p.drawOpacity = obj.lineOpacity;
+    if (obj.textOpacity != null && p.k === 'text') p.textOpacity = obj.textOpacity;
+    if (o?.lineOpacity != null && p.k !== 'text') p.drawOpacity = o.lineOpacity;
     if (o) {
       if (o.hide) continue;
       if (p.k === 'text') {
@@ -96,6 +116,11 @@ export function applyOverrides(prims, obj) {
         if (o.size) p.size = o.size;
         if (o.bold != null) p.bold = o.bold;
         if (o.italic != null) p.italic = o.italic;
+        if (o.underline != null) p.underline = o.underline;
+        if (o.align) p.align = o.align;
+        if (o.textOpacity != null) p.textOpacity = o.textOpacity;
+        if (o.pad != null) p.pad = o.pad;
+        if (o.borderW != null) p.borderW = o.borderW;
         if (o.text != null) p.text = o.text;
         if (o.font) p.font = o.font;
         const wasBoxed = !!(p.bg || p.border);
@@ -148,13 +173,16 @@ const ANCHOR_VEC = { north: [0, 1], south: [0, -1], east: [1, 0], west: [-1, 0],
 function mapAnchor(g, a) {
   const v = ANCHOR_VEC[a];
   if (!v) return a;
-  const [x, y] = gxfLinear(g, v), sx = Math.round(x), sy = Math.round(y);
+  const [x, y] = gxfLinear(g, v), sx = Math.abs(x) < 1e-9 ? 0 : Math.sign(x), sy = Math.abs(y) < 1e-9 ? 0 : Math.sign(y);
   return [sy > 0 ? 'north' : sy < 0 ? 'south' : '', sx > 0 ? 'east' : sx < 0 ? 'west' : ''].filter(Boolean).join(' ') || 'center';
 }
 /** Map a direction angle (degrees) through the linear part. */
 const mapAng = (g, deg) => { const r = (deg * Math.PI) / 180, v = gxfLinear(g, [Math.cos(r), Math.sin(r)]); return (Math.atan2(v[1], v[0]) * 180) / Math.PI; };
 export function transformPrims(prims, g) {
-  const P = (q) => gxfApply(g, q), det = g[0] * g[3] - g[1] * g[2], swap = Math.abs(g[1]) > 0.5;
+  // g may include a resize: angles follow the turn / flip only, radii take the scale
+  const P = (q) => gxfApply(g, q), det = g[0] * g[3] - g[1] * g[2], swap = Math.abs(g[1]) > Math.abs(g[0]);
+  const sg = g.map((v, i) => (i < 4 ? (Math.abs(v) < 1e-12 ? 0 : Math.sign(v)) : 0));
+  const kx = swap ? Math.abs(g[1]) : Math.abs(g[0]), ky = swap ? Math.abs(g[2]) : Math.abs(g[3]);
   return prims.map((p0) => {
     const p = { ...p0 };
     if (p.pts) p.pts = p.pts.map(P);
@@ -162,10 +190,11 @@ export function transformPrims(prims, g) {
     if (p.c) p.c = P(p.c);
     if (p.k === 'text' && p.anchor) p.anchor = mapAnchor(g, p.anchor);
     if (p.k === 'arc' || p.k === 'ellipse') {
-      if (swap) { const rx = p.rx, ry = p.ry ?? p.rx; p.rx = ry; p.ry = rx; }
+      const rx0 = p.rx, ry0 = p.ry ?? p.rx;
+      if (swap) { p.rx = ry0 * kx; p.ry = rx0 * ky; } else { p.rx = rx0 * kx; p.ry = ry0 * ky; }
       if (p.k === 'arc') {
         // the angles are parameter angles of the (possibly swapped) ellipse
-        const a0 = Math.round(mapAng(g, p.a0) * 1e6) / 1e6;
+        const a0 = Math.round(mapAng(sg, p.a0) * 1e6) / 1e6;
         p.a1 = a0 + det * (p.a1 - p.a0); p.a0 = a0;
         if (det < 0) { const t = p.a0; p.a0 = p.a1; p.a1 = t; }
       }
@@ -214,6 +243,10 @@ export function detachRefs(objects, deletedId) {
       if (s.ref && s.ref.id === deletedId) {
         if ('x' in s || 'y' in s) { const p = ctx.pt(s); s.x = p[0]; s.y = p[1]; }
         delete s.ref; changed = true;
+      }
+      if (s.on && s.on.id === deletedId) {
+        const p = ctx.pt(s); s.x = p[0]; s.y = p[1];
+        delete s.on; changed = true;
       }
     });
     return changed ? c : o;

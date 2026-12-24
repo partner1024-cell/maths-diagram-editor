@@ -71,6 +71,7 @@ export class Store {
     this.objects = [];
     this.selected = null;
     this.part = null; // selected part of the selected object (null = whole object)
+    this.multi = []; // more objects picked with Ctrl / ⌘ + click (moved together, grouped …)
     this.settings = {
       snap: true, subGrid: 0, showGrid: true, standalone: true, scale: 1, includeBackground: false,
       background: '#ffffff', palette: [...DEFAULT_PALETTE], defaultLine: '#000000', defaultFill: '#1c64f2', defaultText: '#000000', themeName: 'Classic', font: 'serif', recentColours: [],
@@ -195,6 +196,7 @@ export class Store {
     const ctx = makeContext(list);
     this.objects = list.filter((x) => !TYPES[x.type]?.isBroken?.(x, ctx));
     if (!this.get(this.selected)) { this.selected = null; this.part = null; }
+    this.multi = this.multi.filter((x) => this.get(x));
     this.emit('structure');
   }
   /** Arrange among siblings: delta = 1 (forward), -1 (backward), 'top' (to front), 'bottom' (to back). */
@@ -209,10 +211,21 @@ export class Store {
     this.reorder(id, sibs[j].id, j > i ? 'front' : 'back');
   }
   select(id, part = null) {
-    if (this.selected === id && this.part === part) return;
-    this.selected = id; this.part = id ? part : null;
+    if (this.selected === id && this.part === part && !this.multi.length) return;
+    this.selected = id; this.part = id ? part : null; this.multi = [];
     this.emit('select');
   }
+  /** Ctrl / ⌘ + click: add an object to the selection, or take it out again. */
+  toggleMulti(id) {
+    if (!this.selected) { this.select(id); return; }
+    this.part = null;
+    if (id === this.selected) { this.selected = this.multi.shift() ?? null; }
+    else if (this.multi.includes(id)) this.multi = this.multi.filter((x) => x !== id);
+    else this.multi.push(id);
+    this.emit('select');
+  }
+  /** Everything selected (the main object first). */
+  get selection() { return [this.selected, ...this.multi].filter((id) => id && this.get(id)); }
   clear() { this.checkpoint(); this.objects = []; this.selected = null; this.part = null; this.emit('structure'); }
   load(objects) { this.checkpoint(); this.objects = objects; this.normalize(); this.selected = null; this.part = null; this.emit('load'); }
   setSetting(k, v) { this.settings[k] = v; this.emit('settings'); }

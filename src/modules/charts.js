@@ -2,7 +2,7 @@
 // pie charts, box plots, scatter graphs (with line of best fit), line graphs / cumulative frequency / frequency polygons.
 import { registerType, registerModule, TYPES } from '../core/registry.js';
 import { niceAxis, niceStep, parseNums, parseList, parsePairs, fmtNum, catmullRom, polar, dirDeg } from '../core/geom.js';
-import { textFields, strokeDefaults, textDefaults, T, labelOffset, PALETTE, posFields, fontCm, STYLE_DEFAULTS, angleMarker, fitUnits, cmPerStep, axisEndFields, axisArrow } from './common.js';
+import { textFields, strokeDefaults, textDefaults, T, labelOffset, PALETTE, posFields, fontCm, STYLE_DEFAULTS, angleMarker, fitUnits, cmPerStep, axisEndFields, axisArrow, addChartTitle } from './common.js';
 import { polar as polarPt, angDeg, sub as vsub, norm360, norm } from '../core/geom.js';
 import { labelWidthEm } from '../core/text.js';
 
@@ -25,7 +25,8 @@ const axisFields = (prefix = '') => [
   { key: 'xLabel', label: 'x-axis title', type: 'text' },
   { key: 'yLabel', label: 'y-axis title', type: 'text' },
   { key: 'grid', label: 'Grid', type: 'segmented', options: [['none', 'None'], ['major', 'Lines'], ['minor', 'Graph paper']] },
-  { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, show: (o) => o.grid === 'minor' },
+{ key: 'minorDivX', label: 'Vertical minor lines: divisions across each step', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivX ?? o.minorDiv ?? 5, show: (o) => o.grid === 'minor' },
+    { key: 'minorDivY', label: 'Horizontal minor lines: divisions up each step', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivY ?? o.minorDiv ?? 5, show: (o) => o.grid === 'minor' },
   ...axisEndFields(),
 ];
 const sizeFields = () => [
@@ -49,9 +50,9 @@ function cartesian(o, xr, yr, out, { xTicks = true } = {}) {
   const grid = { color: o.gridColour ?? '#c8c8c8', lw: 0.4 };
   const t = T(o);
   if (o.grid === 'minor') {
-    const minor = (r) => ticksOf({ ...r, step: r.step / Math.max(2, o.minorDiv || 5) });
-    minor(yr).forEach((v) => out.push({ k: 'path', pts: [[o.x, toW(0, v)[1]], [o.x + W, toW(0, v)[1]]], ...grid, lw: 0.2, part: 'minorgrid' }));
-    if (xr) minor(xr).forEach((v) => out.push({ k: 'path', pts: [toW(v, yr.min), toW(v, yr.max)], ...grid, lw: 0.2, part: 'minorgrid' }));
+    const minor = (r, k) => ticksOf({ ...r, step: r.step / Math.max(2, o[k] ?? o.minorDiv ?? 5) });
+    minor(yr, 'minorDivY').forEach((v) => out.push({ k: 'path', pts: [[o.x, toW(0, v)[1]], [o.x + W, toW(0, v)[1]]], ...grid, lw: 0.2, part: 'minorgrid' }));
+    if (xr) minor(xr, 'minorDivX').forEach((v) => out.push({ k: 'path', pts: [toW(v, yr.min), toW(v, yr.max)], ...grid, lw: 0.2, part: 'minorgrid' }));
   }
   if (o.grid === 'minor' || o.grid === 'major') {
     ticksOf(yr).forEach((v) => out.push({ k: 'path', pts: [[o.x, toW(0, v)[1]], [o.x + W, toW(0, v)[1]]], ...grid, lw: 0.5, part: 'grid' }));
@@ -259,7 +260,23 @@ registerType({
   handles(o) {
     const F = histFrame(o);
     const unit = dragUnit(o.classes.map((c) => c.f), Math.max(...o.classes.map((c) => +c.f || 0), 1));
-    return [...cornerHandles(o, F.xr, F.yr), ...F.cl.map((c, i) => (c.hide ? null : {
+    // the right-hand edge of each bar: drag sideways to change the class width (the next class starts there too)
+    const widthHandles = F.cl.map((c) => {
+      const k = o.classes.indexOf(c);
+      return {
+        p: F.toW(c.hi, Math.min(F.fd(c), F.yr.max) / 2), free: true, data: true,
+        set: (o2, [x], m) => {
+          const st = m?.shift ? F.xr.step / 20 : F.xr.step / 4;
+          const v = Math.round((F.xr.min + ((x - o.x) / o.width) * (F.xr.max - F.xr.min)) / st) * st;
+          const next = o2.classes[k + 1], contiguous = next && +next.lo === +c.hi;
+          const maxV = contiguous && fin(next.hi) != null ? +next.hi - st : Infinity;
+          const nv = +Math.max(+c.lo + st, Math.min(maxV, v)).toFixed(6);
+          o2.classes[k].hi = nv;
+          if (contiguous) o2.classes[k + 1].lo = nv;
+        },
+      };
+    });
+    return [...cornerHandles(o, F.xr, F.yr), ...widthHandles, ...F.cl.map((c, i) => (c.hide ? null : {
       p: F.toW((c.lo + c.hi) / 2, Math.min(F.fd(c), F.yr.max)), free: true, data: true,
       set: (o2, [, y]) => { const d = F.yr.min + ((y - o.y) / o.height) * (F.yr.max - F.yr.min); const v = o.inputMode === 'density' ? d : d * (c.hi - c.lo); o2.classes[o.classes.indexOf(c)].f = Math.max(0, snapTo(v, unit)); },
     })).filter(Boolean)];
@@ -307,7 +324,7 @@ registerType({
       const v = +sl.value || 0, sweep = (v / total) * 360 * dir, a1 = a + sweep, m = a + sweep / 2;
       if (!sl.hide && v > 0) {
         const fill = o.mono ? '#ffffff' : sl.colour || PALETTE[i % PALETTE.length];
-        out.push({ k: 'arc', c, rx: o.r, a0: a, a1, pie: true, color: o.color, lw: o.lw, fill: fill === 'none' ? null : fill, fillOpacity: 1, part: `sector${i}` });
+        out.push({ k: 'arc', c, rx: o.r, a0: a, a1, pie: true, color: o.color, lw: o.lw, fill: fill === 'none' ? null : fill, fillOpacity: 1, fillable: true, part: `sector${i}` });
         let text = o.labelPlace === 'none' ? '' : sl.label || '';
         if (o.showPercent) text = text ? `${text} (${fmtNum((v / total) * 100, 1)}%)` : `${fmtNum((v / total) * 100, 1)}%`;
         if (text) out.push({ k: 'text', p: o.labelPlace === 'inside' ? polar(c, o.r * 0.62, m) : labelOffset(polar(c, o.r, m), dirDeg(m), text, o.fontSize, 0.15), text, ...t, part: `plabel${i}` });
@@ -395,7 +412,7 @@ registerType({
     const out = [], t = T(o), { X, yc, top } = boxFrame(o);
     const xr = { min: o.axisMin, max: o.axisMax, step: o.axisStep };
     if (o.grid !== 'none') {
-      if (o.grid === 'minor') ticksOf({ ...xr, step: xr.step / Math.max(2, o.minorDiv || 5) }).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.2, part: 'minorgrid' }));
+      if (o.grid === 'minor') ticksOf({ ...xr, step: xr.step / Math.max(2, o.minorDivX ?? o.minorDiv ?? 5) }).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.2, part: 'minorgrid' }));
       ticksOf(xr).forEach((v) => out.push({ k: 'path', pts: [[X(v), o.y], [X(v), top]], color: o.gridColour ?? '#c8c8c8', lw: 0.5, part: 'grid' }));
     }
     const axc = o.axisColour ?? '#000000';
@@ -487,6 +504,12 @@ function xyRender(o, line) {
   }
   return out;
 }
+/** Each plotted point can be joined to with the line tool etc. (pt0, pt1 …) */
+function xyPoints(o) {
+  const F = xyFrame(o), out = {};
+  o.pts.forEach((p, i) => { if (fin(p.x) != null && fin(p.y) != null) out[`pt${i}`] = F.toW(+p.x, +p.y); });
+  return out;
+}
 function xyHandles(o) {
   const F = xyFrame(o);
   const ux = dragUnit(F.xs, F.xr.max - F.xr.min), uy = dragUnit(F.ys, F.yr.max - F.yr.min);
@@ -523,10 +546,11 @@ registerType({
   fields: xyFields(false),
   render: (o) => xyRender(o, false),
   handles: xyHandles,
+  points: xyPoints,
 });
 
 registerType({
-  type: 'linegraph', label: 'Line graph / cumulative frequency',
+  type: 'linegraph', label: 'Line graph',
   defaults: (a) => chartDefaults(a, {
     pts: [[0, 0], [1, 2], [2, 3], [3, 5], [4, 6]].map(([x, y]) => ({ x, y })), smooth: false, marker: 'cross', ...outlineDefault('markerColour'), fromZero: true,
     color: '#1f5fbf', lw: 1, dash: 'solid', grid: 'major', xLabel: 'x-axis title', yLabel: 'y-axis title',
@@ -535,6 +559,7 @@ registerType({
   fields: xyFields(true),
   render: (o) => xyRender(o, true),
   handles: xyHandles,
+  points: xyPoints,
 });
 
 
@@ -747,12 +772,12 @@ registerModule({
       make: ([c, e], api) => { const r = Math.round(Math.hypot(e.w[0] - c.w[0], e.w[1] - c.w[1]) * 10) / 10; return r > 0.3 ? api.create('piechart', { x: c.w[0], y: c.w[1], r }) : null; },
     },
     {
-      label: 'Box plot', icon: '⊢', steps: ['place', 'place'], hint: ['Click the left end of the scale', 'Click the right end of the scale'],
+      label: 'Box plot', icon: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12H7M17 12H22M2 8.5V15.5M22 8.5V15.5M11 7V17"/><rect x="7" y="7" width="10" height="10" rx=".5"/></svg>', steps: ['place', 'place'], hint: ['Click the left end of the scale', 'Click the right end of the scale'],
       make: ([a, b], api) => { const w = Math.abs(b.w[0] - a.w[0]); return w > 1 ? api.create('boxplot', { x: Math.min(a.w[0], b.w[0]), y: a.w[1], width: w }) : null; },
     },
     frameTool('Scatter graph', '⁘', 'scatter'),
-    frameTool('Line graph / cumulative frequency', '⟋', 'linegraph'),
-    { label: 'Frequency tree', icon: '⊏', steps: ['place'], hint: ['Click where the total box goes'], make: ([a], api) => api.create('freqtree', { x: a.w[0], y: a.w[1] }) },
+    frameTool('Line graph', '⟋', 'linegraph'),
+    { label: 'Frequency tree', icon: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="10" width="4.5" height="4" rx=".6"/><rect x="9.5" y="4" width="4.5" height="4" rx=".6"/><rect x="9.5" y="16" width="4.5" height="4" rx=".6"/><rect x="18" y="1.5" width="4.5" height="3" rx=".5"/><rect x="18" y="7.5" width="4.5" height="3" rx=".5"/><rect x="18" y="13.5" width="4.5" height="3" rx=".5"/><rect x="18" y="19.5" width="4.5" height="3" rx=".5"/><path d="M6 12L9.5 6M6 12L9.5 18M14 6L18 3M14 6L18 9M14 18L18 15M14 18L18 21"/></svg>', steps: ['place'], hint: ['Click where the total box goes'], make: ([a], api) => api.create('freqtree', { x: a.w[0], y: a.w[1] }) },
     { label: 'Stem and leaf', icon: '┆', steps: ['place'], hint: ['Click where the top of the stem goes'], make: ([a], api) => api.create('stemleaf', { x: a.w[0], y: a.w[1] }) },
   ],
   templates: [
@@ -838,3 +863,14 @@ Object.assign(TYPES.stemleaf, {
   partName: (o, p) => ({ stems: 'Stems', leaves: o.twoSided ? 'Right-hand leaves' : 'Leaves', leavesL: 'Left-hand leaves', line: 'Lines', key: 'Key', headL: 'Left heading', headR: 'Right heading' }[p] || p),
   textKey: (o, p) => ({ key: 'keyText', headL: 'headL', headR: 'headR' }[p] ?? null),
 });
+
+// every chart can have a title above it
+for (const t of ['barchart', 'histogram', 'piechart', 'boxplot', 'scatter', 'linegraph', 'stemleaf', 'freqtree']) addChartTitle(TYPES[t]);
+
+// how many axis steps across / up each chart has (used when resizing, so every step stays a whole number of dots)
+const nSteps = (r) => (r && r.step > 0 ? Math.max(1, Math.round((r.max - r.min) / r.step)) : null);
+TYPES.barchart.stepCounts = (o) => ({ nx: null, ny: nSteps(barFrame(o).yr) });
+TYPES.histogram.stepCounts = (o) => { const F = histFrame(o); return { nx: nSteps(F.xr), ny: nSteps(F.yr) }; };
+TYPES.scatter.stepCounts = (o) => { const F = xyFrame(o); return { nx: nSteps(F.xr), ny: nSteps(F.yr) }; };
+TYPES.linegraph.stepCounts = TYPES.scatter.stepCounts;
+TYPES.boxplot.stepCounts = (o) => ({ nx: nSteps({ min: +o.axisMin, max: +o.axisMax, step: +o.axisStep }), ny: null });

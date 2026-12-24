@@ -1,135 +1,132 @@
-// On-screen maths keyboard (in the style of GeoGebra's) for teachers who don't know LaTeX.
-// It types into whichever text box was used last. In label boxes it inserts symbols and LaTeX
-// (wrapping it in $...$ when needed); in "y =" expression boxes it inserts plain maths like sqrt(x).
+// The maths panel at the bottom of the screen. It has two tabs:
 //
-// Key format: [label, insert, options]
-//   insert: text to insert; '¦' marks where the cursor goes; a {math: true} key needs maths mode in labels
-//   options.expr: what to insert in an expression box (null = not available there)
+// ∑ Equation editor – build an equation the way MathType or the Office equation editor works:
+//   click a structure (fraction, root, power, matrix, …) and type in its empty boxes, or type
+//   directly (e.g. "/" makes a fraction, "sqrt" a root). Choose inline or display style, then
+//   Insert. The equation appears in the label box as real maths; click it there to edit it again.
+//   (The editor is MathLive, loaded the first time it is needed.)
+//
+// ⌨ Symbols – the on-screen keyboard: types symbols straight into the text box being edited.
+//   In "y =" formula boxes it types plain maths such as sqrt(x).
 
-const K = (label, ins, o = {}) => ({ label, ins, ...o });
-const M = (label, ins, expr) => ({ label, ins, math: true, expr });
-/** A whole formula (labels only) and a heading in the Formulae tab. */
-const F = (name, latex) => ({ label: name, ins: latex, math: true, expr: null, cls: 'fm', title: latex });
-const H = (title) => ({ label: title, act: 'heading' });
+import { TABS, PALETTES, TEXT_TEMPLATES } from './maths-data.js';
+import { mathHTML } from '../core/mathjax.js';
 
-const TABS = {
-  '123': [
-    K('x', 'x', { cls: 'it' }), K('y', 'y', { cls: 'it' }), M('x²', '^{2}', '^2'), M('xⁿ', '^{¦}', '^(¦)'), K('7', '7'), K('8', '8'), K('9', '9'), K('÷', '÷', { expr: '/' }), K('⌫', null, { act: 'back', cls: 'fn' }),
-    K('(', '('), K(')', ')'), M('√', '\\sqrt{¦}', 'sqrt(¦)'), M('ⁿ√', '\\sqrt[3]{¦}', 'cbrt(¦)'), K('4', '4'), K('5', '5'), K('6', '6'), K('×', '×', { expr: '*' }), K('←', null, { act: 'left', cls: 'fn' }),
-    M('<span class="frac"><i>a</i><i>b</i></span>', '\\frac{¦}{}', '(¦)/()'), M('x₁', '_{¦}', null), K('|x|', '|¦|', { expr: 'abs(¦)' }), K('π', 'π', { expr: 'pi' }), K('1', '1'), K('2', '2'), K('3', '3'), K('−', '−', { expr: '-' }), K('→', null, { act: 'right', cls: 'fn' }),
-    K('°', '°', { expr: null }), K('%', '%', { expr: null }), K('<', '<'), K('>', '>'), K('0', '0'), K('.', '.'), K('=', '=', { expr: null }), K('+', '+'), K('Clear', null, { act: 'clear', cls: 'fn' }),
-  ],
-  'f(x)': [
-    M('sin', '\\sin ', 'sin(¦)'), M('cos', '\\cos ', 'cos(¦)'), M('tan', '\\tan ', 'tan(¦)'), M('sin⁻¹', '\\sin^{-1} ', 'asin(¦)'), M('cos⁻¹', '\\cos^{-1} ', 'acos(¦)'), M('tan⁻¹', '\\tan^{-1} ', 'atan(¦)'),
-    M('ln', '\\ln ', 'ln(¦)'), M('log', '\\log ', 'log(¦)'), M('eˣ', 'e^{¦}', 'e^(¦)'), M('f(x)', 'f(x)', null), M('g(x)', 'g(x)', null), M('f⁻¹(x)', 'f^{-1}(x)', null),
-    M('dy/dx', '\\frac{dy}{dx}', null), M('∫', '\\int_{¦}^{} ', null), M('Σ', '\\sum_{¦}^{} ', null), M('lim', '\\lim_{x \\to ¦} ', null), M('x̄', '\\bar{¦}', null), M('ŷ', '\\hat{¦}', null),
-    M('<b>a</b>', '\\mathbf{¦}', null), M('AB→', '\\overrightarrow{¦}', null), M('<span class="frac col"><i>a</i><i>b</i></span>', '\\binom{¦}{}', null), M('nCr', '{}^{n}C_{¦}', null), M('n!', '!', '!'), K('⌫', null, { act: 'back', cls: 'fn' }),
-  ],
-  'αβγ': ['α', 'β', 'γ', 'δ', 'ε', 'θ', 'λ', 'μ', 'π', 'ρ', 'σ', 'τ', 'φ', 'ω', 'Δ', 'Σ', 'Φ', 'Ω', 'ξ'].map((g) => K(g, g, { expr: g === 'π' ? 'pi' : null, cls: 'it' })).concat([K('⌫', null, { act: 'back', cls: 'fn' })]),
-  'Symbols': ['°', '′', '″', '±', '≈', '≠', '≤', '≥', '≡', '∝', '∞', '∠', '△', '∥', '⊥', '∈', '∉', '⊂', '∪', '∩', '∅', '→', '⇒', '⇔', '∴', '∵', '✓', '½', '¼', '¾']
-    .map((g) => K(g, g, { expr: null })).concat([K('⌫', null, { act: 'back', cls: 'fn' })]),
-  Formulae: [
-    H('GCSE – number, algebra and graphs'),
-    F('Quadratic formula', 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}'), F('Straight line', 'y = mx + c'), F('Gradient', 'm = \\frac{y_2 - y_1}{x_2 - x_1}'),
-    F('Circle (centre O)', 'x^2 + y^2 = r^2'), F('nth term', 'a + (n - 1)d'), F('Compound interest', 'A = P\\left(1 + \\frac{r}{100}\\right)^n'),
-    F('Speed', 's = \\frac{d}{t}'), F('Density', '\\rho = \\frac{m}{V}'), F('Pressure', 'P = \\frac{F}{A}'),
-    F('P(A or B)', 'P(A \\cup B) = P(A) + P(B) - P(A \\cap B)'), F('P(A and B)', 'P(A \\cap B) = P(A) \\times P(B \\mid A)'),
-    H('GCSE – shape and space'),
-    F('Pythagoras', 'a^2 + b^2 = c^2'), F('sin (SOH)', '\\sin\\theta = \\frac{\\text{opp}}{\\text{hyp}}'), F('cos (CAH)', '\\cos\\theta = \\frac{\\text{adj}}{\\text{hyp}}'),
-    F('tan (TOA)', '\\tan\\theta = \\frac{\\text{opp}}{\\text{adj}}'), F('Sine rule', '\\frac{a}{\\sin A} = \\frac{b}{\\sin B} = \\frac{c}{\\sin C}'),
-    F('Cosine rule', 'a^2 = b^2 + c^2 - 2bc\\cos A'), F('Area of triangle', 'A = \\frac{1}{2}ab\\sin C'), F('Triangle (base × height)', 'A = \\frac{1}{2}bh'),
-    F('Trapezium', 'A = \\frac{1}{2}(a + b)h'), F('Area of circle', 'A = \\pi r^2'), F('Circumference', 'C = 2\\pi r'),
-    F('Arc length', 'l = \\frac{\\theta}{360} \\times 2\\pi r'), F('Area of sector', 'A = \\frac{\\theta}{360} \\times \\pi r^2'),
-    F('Volume of prism', 'V = Al'), F('Volume of cylinder', 'V = \\pi r^2 h'), F('Volume of cone', 'V = \\frac{1}{3}\\pi r^2 h'),
-    F('Volume of pyramid', 'V = \\frac{1}{3}Ah'), F('Volume of sphere', 'V = \\frac{4}{3}\\pi r^3'), F('Surface area of sphere', 'A = 4\\pi r^2'),
-    F('Curved surface of cone', 'A = \\pi r l'),
-    H('A-Level – pure'),
-    F('Arithmetic series', 'S_n = \\frac{n}{2}\\left(2a + (n - 1)d\\right)'), F('Geometric nth term', 'u_n = ar^{n-1}'),
-    F('Geometric series', 'S_n = \\frac{a(1 - r^n)}{1 - r}'), F('Sum to infinity', 'S_\\infty = \\frac{a}{1 - r}'),
-    F('Binomial expansion', '(a + b)^n = \\sum_{r=0}^{n} \\binom{n}{r} a^{n-r} b^r'), F('Differentiate xⁿ', '\\frac{d}{dx}\\left(x^n\\right) = nx^{n-1}'),
-    F('Integrate xⁿ', '\\int x^n \\, dx = \\frac{x^{n+1}}{n+1} + c'), F('Product rule', '\\frac{dy}{dx} = u\\frac{dv}{dx} + v\\frac{du}{dx}'),
-    F('Quotient rule', '\\frac{dy}{dx} = \\frac{v\\frac{du}{dx} - u\\frac{dv}{dx}}{v^2}'), F('Chain rule', '\\frac{dy}{dx} = \\frac{dy}{du} \\times \\frac{du}{dx}'),
-    F('Log laws', '\\log_a xy = \\log_a x + \\log_a y'), F('Trig identity', '\\sin^2\\theta + \\cos^2\\theta = 1'),
-    F('tan identity', '\\tan\\theta = \\frac{\\sin\\theta}{\\cos\\theta}'), F('Double angle (sin)', '\\sin 2A = 2\\sin A\\cos A'),
-    F('Double angle (cos)', '\\cos 2A = \\cos^2 A - \\sin^2 A'), F('Arc length (radians)', 's = r\\theta'), F('Sector (radians)', 'A = \\frac{1}{2}r^2\\theta'),
-    F('Trapezium rule', '\\int_a^b y \\, dx \\approx \\frac{1}{2}h\\left(y_0 + 2(y_1 + \\dots + y_{n-1}) + y_n\\right)'),
-    H('A-Level – statistics and mechanics'),
-    F('Mean (grouped)', '\\bar{x} = \\frac{\\sum fx}{\\sum f}'), F('Variance', '\\sigma^2 = \\frac{\\sum x^2}{n} - \\bar{x}^2'),
-    F('Binomial P(X = r)', 'P(X = r) = \\binom{n}{r} p^r (1 - p)^{n-r}'), F('Standard normal', 'Z = \\frac{X - \\mu}{\\sigma}'),
-    F('v = u + at', 'v = u + at'), F('s = ut + ½at²', 's = ut + \\frac{1}{2}at^2'), F('v² = u² + 2as', 'v^2 = u^2 + 2as'),
-    F('s = ½(u + v)t', 's = \\frac{1}{2}(u + v)t'), F("Newton's 2nd law", 'F = ma'), F('Weight', 'W = mg'), F('Friction', 'F \\leq \\mu R'),
-  ],
-};
-import { MATRIX_RE, matrixSegments } from '../core/text.js';
+const SYMBOL_TABS = ['123', 'f(x)', 'αβγ', 'Symbols'];
+const PAL_TABS = ['Structures', 'Brackets', 'Matrix', 'Greek', 'Relations', 'Operators', 'Arrows', 'Sets & logic', 'Calculus', 'Geometry', 'Formulae'];
+const MATRIX_BRACKETS = [['pmatrix', '( )'], ['bmatrix', '[ ]'], ['vmatrix', '| |'], ['Vmatrix', '‖ ‖'], ['Bmatrix', '{ }'], ['matrix', 'None'], ['left|', '| left'], ['right|', 'right |']];
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
-// ---------- matrix builder ----------
-const DELIMS = [['matrix', 'None'], ['pmatrix', '( )'], ['bmatrix', '[ ]'], ['vmatrix', '| |'], ['Vmatrix', '‖ ‖'], ['Bmatrix', '{ }'], ['left|', '| left'], ['right|', 'right |']];
-/** LaTeX for a matrix built in the keyboard: { rows: [[...]], delim, power } */
-export function matrixToLatex(mx) {
-  const body = mx.rows.map((r) => r.map((c) => String(c ?? '').trim()).join(' & ')).join(' \\\\ ');
-  let m;
-  if (mx.delim === 'left|') m = `\\left| \\begin{matrix} ${body} \\end{matrix} \\right.`;
-  else if (mx.delim === 'right|') m = `\\left. \\begin{matrix} ${body} \\end{matrix} \\right|`;
-  else m = `\\begin{${mx.delim}} ${body} \\end{${mx.delim}}`;
-  return m + (String(mx.power ?? '').trim() ? `^{${String(mx.power).trim()}}` : '');
+/** A matrix template with empty boxes. */
+export function matrixTemplate(rows, cols, br = 'pmatrix') {
+  const body = Array.from({ length: rows }, () => Array(cols).fill('#?').join('&')).join('\\\\');
+  if (br === 'left|') return `\\left|\\begin{matrix}${body}\\end{matrix}\\right.`;
+  if (br === 'right|') return `\\left.\\begin{matrix}${body}\\end{matrix}\\right|`;
+  return `\\begin{${br}}${body}\\end{${br}}`;
 }
-const MATRIX_ALL = new RegExp(`${MATRIX_RE.source}(?:\\s*\\^(?:\\{[^{}]*\\}|[^\\s{}$\\\\]))?`, 'g');
-/** Find the matrix in a text box at the cursor (or the first one): { start, end, mx } */
-export function findMatrix(text, caret = 0) {
-  const all = [...String(text).matchAll(MATRIX_ALL)];
-  if (!all.length) return null;
-  const m = all.find((x) => caret >= x.index && caret <= x.index + x[0].length) || all[0];
-  const seg = matrixSegments(`$${m[0]}$`)?.find((g) => g.matrix)?.matrix;
-  if (!seg) return null;
-  const delim = seg.left === '|' && seg.right === '.' ? 'left|' : seg.left === '.' && seg.right === '|' ? 'right|' : seg.env;
-  const nc = Math.max(...seg.rows.map((r) => r.length));
-  return { start: m.index, end: m.index + m[0].length, mx: { rows: seg.rows.map((r) => Array.from({ length: nc }, (_, j) => r[j] ?? '')), delim, power: seg.power ?? '', before: '' } };
+
+let MathfieldElement = null;
+async function loadMathLive() {
+  if (MathfieldElement) return MathfieldElement;
+  const ml = await import('mathlive');
+  MathfieldElement = ml.MathfieldElement;
+  MathfieldElement.fontsDirectory = new URL('mathlive-fonts/', document.baseURI).href;
+  MathfieldElement.soundsDirectory = null;
+  return MathfieldElement;
 }
-const newMatrix = () => ({ rows: [['', ''], ['', '']], delim: 'pmatrix', before: '', power: '' });
 
 export class MathKeyboard {
   constructor(root, editor) {
     this.root = root;
     this.editor = editor;
-    this.target = null;
-    this.tab = '123';
-    this.mx = newMatrix();
-    this.mxOpen = false;
-    this.mxEdit = null; // { start, end } of the matrix being edited in the text box
+    this.mode = 'equation';
+    this.symTab = '123';
+    this.palTab = 'Structures';
+    this.display = false;
+    this.mxBr = 'pmatrix';
+    this.edit = { box: null, bind: null, chip: null }; // where the equation goes
+    this.target = null; // last text box used (for the symbols keyboard)
+    this.bind = null;
 
     this.el = document.createElement('div');
     this.el.className = 'mde-kb';
+    this.el.innerHTML = `
+      <div class="kb-head">
+        <div class="kb-modes">
+          <button data-mode="equation" title="Build an equation and insert it">∑ Equation editor</button>
+          <button data-mode="symbols" title="Type symbols straight into the text box">⌨ Symbols</button>
+        </div>
+        <span class="kb-where"></span>
+        <button data-close title="Close">✕</button>
+      </div>
+      <div class="kb-eq">
+        <div class="kb-eq-top">
+          <div class="kb-mf-wrap"><div class="kb-mf-loading">Loading the equation editor…</div></div>
+          <div class="kb-eq-side">
+            <div class="kb-seg"><button data-disp="0" title="Inline: sits in a line of text (fractions are smaller)">Inline</button><button data-disp="1" title="Display: full-size fractions, limits above and below">Display</button></div>
+            <button data-eqact="insert" class="kb-primary">Insert</button>
+            <div class="kb-eq-small"><button data-eqact="clear" title="Empty the editor">Clear</button><button data-eqact="new" title="Stop editing this equation and start a new one">New</button></div>
+          </div>
+        </div>
+        <div class="kb-paltabs"></div>
+        <div class="kb-pal"></div>
+      </div>
+      <div class="kb-sym">
+        <div class="kb-tabs"></div>
+        <div class="kb-keysel"></div>
+      </div>`;
     root.appendChild(this.el);
-    this.head = document.createElement('div');
-    this.mxEl = document.createElement('div');
-    this.mxEl.className = 'kb-mxwrap';
-    this.keysEl = document.createElement('div');
-    this.el.append(this.head, this.mxEl, this.keysEl);
-    // remember the last text box the user worked in
+    this.$ = (s) => this.el.querySelector(s);
+
+    // remember the last text box used
     root.addEventListener('focusin', (e) => {
       const t = e.target;
-      if (t.closest('.kb-mxwrap') && t.tagName === 'INPUT') { this.target = t; this.bind = null; return; }
-      if ((t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text')) && t.dataset.b) { this.target = t; this.bind = t.dataset.b; this.textTarget = t; this.textBind = t.dataset.b; this._mark(); }
+      if (this.el.contains(t)) return;
+      if ((t.tagName === 'TEXTAREA' || t.tagName === 'MDE-RICHTEXT' || (t.tagName === 'INPUT' && t.type === 'text')) && t.dataset.b) {
+        this.target = t; this.bind = t.dataset.b;
+        if (t.tagName === 'MDE-RICHTEXT' && t !== this.edit.box) this.edit = { box: t, bind: t.dataset.b, chip: null };
+        if (t.dataset.kb === 'expr' && this.mode === 'equation' && this.open) this.mode = 'symbols';
+        this._mark();
+      }
     });
-    // typing in the matrix builder's boxes
-    this.mxEl.addEventListener('input', (e) => {
-      const t = e.target;
-      if (t.dataset.cell) { const [i, j] = t.dataset.cell.split(',').map(Number); this.mx.rows[i][j] = t.value; }
-      if (t.dataset.mxf) this.mx[t.dataset.mxf] = t.value;
+    // click an equation in a label box: edit it here
+    root.addEventListener('mde-editeq', (e) => {
+      const { box, chip, tex, display } = e.detail;
+      this.edit = { box, bind: box.dataset.b, chip };
+      this.display = display;
+      this.mode = 'equation';
+      this.show();
+      this._withField((mf) => { mf.value = tex; mf.focus(); mf.executeCommand('moveToMathfieldEnd'); });
     });
-    // keep focus in the text box while pressing keys
-    this.el.addEventListener('mousedown', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
-    this.el.addEventListener('click', (e) => {
-      const tab = e.target.closest('[data-tab]');
-      if (tab) { this.tab = tab.dataset.tab; this.render(); return; }
-      if (e.target.closest('[data-close]')) { this.hide(); return; }
-      if (e.target.closest('[data-mxopen]')) { this.mxOpen = !this.mxOpen; if (this.mxOpen && !this.mxEdit) this._loadFromText(false); this.renderMx(); this.render(); return; }
-      const dl = e.target.closest('[data-delim]');
-      if (dl) { this.mx.delim = dl.dataset.delim; this.renderMx(); return; }
-      const act = e.target.closest('[data-mxact]')?.dataset.mxact;
-      if (act) { this._mxAction(act); return; }
-      const k = e.target.closest('[data-k]');
-      if (k) this.press(TABS[this.tab][+k.dataset.k]);
+    // keep the focus where it is while pressing buttons (but let the equation editor and inputs take it)
+    this.el.addEventListener('mousedown', (e) => {
+      if (e.target.closest('input, math-field, .kb-mf-wrap')) return;
+      e.preventDefault();
+    });
+    this.el.addEventListener('mouseover', (e) => {
+      const c = e.target.closest('[data-mx]');
+      if (!c) return;
+      const [r, k] = c.dataset.mx.split(',').map(Number);
+      this.el.querySelectorAll('[data-mx]').forEach((b) => { const [i, j] = b.dataset.mx.split(',').map(Number); b.classList.toggle('hl', i <= r && j <= k); });
+      const lab = this.$('.kb-mx-size'); if (lab) lab.textContent = `${r} × ${k}`;
+    });
+    this.el.addEventListener('click', (e) => this._click(e));
+    // a floating panel: drag it by its top bar
+    this.$('.kb-head').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      const r = this.el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const head = this.$('.kb-head');
+      head.setPointerCapture(e.pointerId);
+      head.classList.add('dragging');
+      const move = (ev) => {
+        const x = Math.max(4 - r.width + 80, Math.min(window.innerWidth - 80, ev.clientX - dx));
+        const y = Math.max(4, Math.min(window.innerHeight - 40, ev.clientY - dy));
+        Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, bottom: 'auto', transform: 'none' });
+      };
+      const up = () => { head.classList.remove('dragging'); head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); };
+      head.addEventListener('pointermove', move);
+      head.addEventListener('pointerup', up);
     });
     this.render();
   }
@@ -137,117 +134,219 @@ export class MathKeyboard {
   get open() { return this.el.classList.contains('open'); }
   toggle(target) { if (this.open && !target) this.hide(); else this.show(target); }
   show(target) {
+    if (!target && !this.open) {
+      const o = this.editor.store.selectedObject;
+      const box = o?.type === 'text' ? this.root.querySelector('.mde-props .pp-textfirst mde-richtext') : null;
+      this.edit = { box, bind: box?.dataset.b ?? null, chip: null };
+      this.target = box; this.bind = box?.dataset.b ?? null;
+    }
     if (target) {
-      this.textTarget = target; this.textBind = target.dataset.b;
       this.target = target; this.bind = target.dataset.b;
+      if (target.tagName === 'MDE-RICHTEXT') this.edit = { box: target, bind: target.dataset.b, chip: null };
+      this.mode = target.dataset.kb === 'expr' || target.tagName !== 'MDE-RICHTEXT' ? 'symbols' : this.mode;
       target.focus();
-      const n = target.value.length; target.setSelectionRange(n, n);
+      target.setSelectionRange?.(target.value.length, target.value.length);
     }
     this.el.classList.add('open');
     this.render();
+    if (this.mode === 'equation') this._withField(() => {});
   }
   hide() { this.el.classList.remove('open'); }
   _mark() { if (this.open) this.render(); }
 
+  /** Open the equation editor for a new equation in a label box. */
+  openEquation(box) {
+    if (box) this.edit = { box, bind: box.dataset.b, chip: null };
+    this.mode = 'equation';
+    this.show();
+    this._withField((mf) => { mf.value = ''; mf.focus(); });
+  }
+
+  // ------------------------------------------------------------ the equation field (MathLive)
+  async _withField(fn) {
+    // created once (and only once, even if asked for twice while loading)
+    this._mfReady ||= (async () => {
+      const MF = await loadMathLive();
+      const mf = new MF();
+      mf.mathVirtualKeyboardPolicy = 'manual';
+      mf.smartFence = true;
+      mf.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this._insert(); }
+        e.stopPropagation(); // don't let the canvas shortcuts see these keys
+      });
+      const wrap = this.$('.kb-mf-wrap');
+      wrap.innerHTML = '';
+      wrap.appendChild(mf);
+      // let the editor finish setting itself up before it is used
+      await customElements.whenDefined('math-field');
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      this.mf = mf;
+    })();
+    await this._mfReady;
+    fn(this.mf);
+  }
+  /** The LaTeX in the editor, without MathLive's own placeholder markers. */
+  _latex() {
+    if (!this.mf) return '';
+    let t = this.mf.getValue('latex-expanded');
+    t = t.replace(/\\placeholder(\[[^\]]*\])?\{([^{}]*)\}/g, '$2');
+    return t.trim();
+  }
+  _box() {
+    let b = this.edit.box;
+    if (b && !b.isConnected && this.edit.bind) { b = this.root.querySelector(`mde-richtext[data-b="${this.edit.bind}"]`); this.edit.box = b; this.edit.chip = null; }
+    return b?.isConnected ? b : null;
+  }
+  _insert() {
+    const box = this._box();
+    const tex = this._latex();
+    if (!tex && !this.edit.chip) return;
+    if (!box) { this._newTextBox(`$${this.display ? '\\displaystyle ' : ''}${tex}$`); this.mf.value = ''; this.mf.focus(); return; }
+    // the chip may have been redrawn: find it again by position
+    let chip = this.edit.chip;
+    if (chip && !box.contains(chip)) chip = null;
+    box.insertEquation(tex, this.display, chip);
+    this.editor.toast(chip ? 'Equation updated' : 'Equation inserted');
+    this.edit.chip = null;
+    this.mf.value = '';
+    this.render();
+    this.mf.focus();
+  }
+
+  // ------------------------------------------------------------ rendering
   render() {
-    const isExpr = this.target?.dataset.kb === 'expr';
-    const keys = TABS[this.tab];
-    const inMx = this.target?.closest?.('.kb-mxwrap');
-    const where = inMx ? 'Typing in the matrix' : this.target?.isConnected ? (isExpr ? 'Typing a formula' : 'Typing a label') : 'Click in a text box to type into it';
-    this.head.innerHTML = `
-      <div class="kb-head">
-        <div class="kb-tabs">${Object.keys(TABS).map((t) => `<button data-tab="${t}" class="${t === this.tab ? 'on' : ''}">${t}</button>`).join('')}
-          <button data-mxopen class="kb-mxbtn${this.mxOpen ? ' on' : ''}" title="Build a matrix, then insert it into the text box">[▦] Matrix</button></div>
-        <span class="kb-where">${where}</span>
-        <button data-close title="Close keyboard">✕</button>
-      </div>`;
-    this.keysEl.innerHTML = `<div class="kb-keys kb-${this.tab === '123' || this.tab === 'f(x)' ? 'grid' : this.tab === 'Formulae' ? 'formulae' : 'flow'}">${keys.map((k, i) => {
-      if (k.act === 'heading') return `<div class="kb-fhead">${k.label}</div>`;
-      const disabled = !inMx && isExpr && k.expr === null && !k.act;
-      return `<button data-k="${i}" class="${k.cls || ''}${k.math ? ' m' : ''}" ${disabled ? 'disabled' : ''} ${k.title ? `title="${k.title.replace(/"/g, '&quot;')}"` : ''}>${k.label}</button>`;
+    this.el.classList.toggle('mode-eq', this.mode === 'equation');
+    this.el.classList.toggle('mode-sym', this.mode === 'symbols');
+    this.el.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === this.mode));
+    this.el.querySelectorAll('[data-disp]').forEach((b) => b.classList.toggle('on', (b.dataset.disp === '1') === this.display));
+    const box = this._box();
+    const t = this.target?.isConnected ? this.target : null;
+    this.$('.kb-where').textContent = this.mode === 'equation'
+      ? (box ? (this.edit.chip ? 'Editing an equation in the label' : 'Insert into the label at the cursor') : 'Insert adds a new text box')
+      : (t ? (t.dataset.kb === 'expr' ? 'Typing a formula' : 'Typing in the text box') : 'Keys add a new text box');
+    this.$('[data-eqact="insert"]').textContent = this.edit.chip ? 'Update' : 'Insert';
+
+    // equation editor palettes
+    this.$('.kb-paltabs').innerHTML = PAL_TABS.map((p) => `<button data-pal="${p}" class="${p === this.palTab ? 'on' : ''}">${p}</button>`).join('');
+    this.$('.kb-pal').innerHTML = this._paletteHTML();
+
+    // symbols keyboard
+    const isExpr = t?.dataset.kb === 'expr';
+    this.$('.kb-tabs').innerHTML = SYMBOL_TABS.map((x) => `<button data-tab="${x}" class="${x === this.symTab ? 'on' : ''}">${x}</button>`).join('');
+    this.$('.kb-keysel').innerHTML = `<div class="kb-keys kb-${this.symTab === '123' || this.symTab === 'f(x)' ? 'grid' : 'flow'}">${TABS[this.symTab].map((k, i) => {
+      const disabled = isExpr && k.expr === null && !k.act;
+      return `<button data-k="${i}" class="${k.cls || ''}${k.math ? ' m' : ''}" ${disabled ? 'disabled' : ''}>${k.label}</button>`;
     }).join('')}</div>`;
   }
 
-  /** The matrix builder: a box for every entry, brackets, an optional name before and power after. */
-  renderMx() {
-    this.mxEl.classList.toggle('open', this.mxOpen);
-    if (!this.mxOpen) { this.mxEl.innerHTML = ''; return; }
-    const mx = this.mx, nc = mx.rows[0]?.length || 1;
-    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-    const cells = mx.rows.map((r, i) => r.map((c, j) => `<input type="text" data-cell="${i},${j}" value="${esc(c)}" spellcheck="false" placeholder="·">`).join('')).join('');
-    this.mxEl.innerHTML = `
-      <div class="kb-mxb">
-        <div class="kb-mxb-row">
-          <label class="kb-mxb-small">Before<input type="text" data-mxf="before" value="${esc(mx.before)}" placeholder="e.g. A =" ${this.mxEdit ? 'disabled title="Edit the text before the matrix in the text box"' : ''}></label>
-          <div class="kb-mxb-grid" style="grid-template-columns: repeat(${nc}, 54px)">${cells}</div>
-          <label class="kb-mxb-small">Power<input type="text" data-mxf="power" value="${esc(mx.power)}" placeholder="e.g. 2 or -1"></label>
-        </div>
-        <div class="kb-mxb-row kb-mxb-tools">
-          <span>Rows <button data-mxact="delrow" title="Remove the last row">−</button><b>${mx.rows.length}</b><button data-mxact="addrow" title="Add a row">+</button></span>
-          <span>Columns <button data-mxact="delcol" title="Remove the last column">−</button><b>${nc}</b><button data-mxact="addcol" title="Add a column">+</button></span>
-          <span class="kb-mxb-delims">${DELIMS.map(([d, l]) => `<button data-delim="${d}" class="${mx.delim === d ? 'on' : ''}">${l}</button>`).join('')}</span>
-        </div>
-        <div class="kb-mxb-row kb-mxb-foot">
-          <span class="kb-mxb-help">${this.mxEdit ? 'Editing the matrix from the text box.' : 'Type in each box (the keys below work in a box too). Leave a box empty for a blank entry.'}</span>
-          <button data-mxact="edit" title="Load the matrix that is in the text box (at the cursor) to change it">Edit matrix in text box</button>
-          <button data-mxact="new">Clear</button>
-          <button data-mxact="insert" class="primary">${this.mxEdit ? 'Update matrix' : 'Insert'}</button>
-        </div>
-      </div>`;
-  }
-
-  _textBox() {
-    if (this.textTarget && !this.textTarget.isConnected && this.textBind) this.textTarget = this.root.querySelector(`[data-b="${this.textBind}"]`);
-    return this.textTarget?.isConnected ? this.textTarget : null;
-  }
-  _loadFromText(warn = true) {
-    const el = this._textBox();
-    const found = el && el.dataset.kb !== 'expr' ? findMatrix(el.value, el.selectionStart ?? 0) : null;
-    if (!found) { if (warn) this.editor.toast('There is no matrix in the text box to edit'); return false; }
-    this.mx = found.mx; this.mxEdit = { start: found.start, end: found.end };
-    return true;
-  }
-  _mxAction(act) {
-    const mx = this.mx, nc = mx.rows[0].length;
-    if (act === 'addrow' && mx.rows.length < 8) mx.rows.push(Array(nc).fill(''));
-    if (act === 'delrow' && mx.rows.length > 1) mx.rows.pop();
-    if (act === 'addcol' && nc < 8) mx.rows.forEach((r) => r.push(''));
-    if (act === 'delcol' && nc > 1) mx.rows.forEach((r) => r.pop());
-    if (act === 'new') { this.mx = newMatrix(); this.mxEdit = null; }
-    if (act === 'edit') this._loadFromText(true);
-    if (act === 'insert') { this._insertMatrix(); return; }
-    this.renderMx();
-  }
-  _insertMatrix() {
-    const el = this._textBox();
-    if (!el) { this.editor.toast('Click in a text box first (e.g. a label), then insert the matrix'); return; }
-    if (el.dataset.kb === 'expr') { this.editor.toast('Matrices can only go in labels and text, not in a formula'); return; }
-    const v = el.value, latex = matrixToLatex(this.mx);
-    let out, caret;
-    if (this.mxEdit && this.mxEdit.end <= v.length) {
-      out = v.slice(0, this.mxEdit.start) + latex + v.slice(this.mxEdit.end);
-      caret = this.mxEdit.start + latex.length;
-    } else {
-      const a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
-      const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
-      const before = String(this.mx.before ?? '').trim();
-      const ins = inMath ? `${before ? `${before} ` : ''}${latex}` : `$${before ? `${before} ` : ''}${latex}$`;
-      out = v.slice(0, a) + ins + v.slice(b);
-      caret = a + ins.length;
+  _paletteHTML() {
+    if (this.palTab === 'Matrix') {
+      const cells = [];
+      for (let r = 1; r <= 5; r++) for (let c = 1; c <= 5; c++) cells.push(`<button data-mx="${r},${c}" title="${r} × ${c}"></button>`);
+      return `<div class="kb-matrix">
+        <div><div class="kb-mx-grid">${cells.join('')}</div><div class="kb-mx-size">Pick a size</div></div>
+        <div class="kb-mx-side">
+          <div class="kb-mx-row"><span>Brackets</span>${MATRIX_BRACKETS.map(([b, l]) => `<button data-mxbr="${b}" class="${this.mxBr === b ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <div class="kb-mx-row"><span>With the cursor in a matrix</span>
+            <button data-cmd="addRowAfter">+ Row</button><button data-cmd="addColumnAfter">+ Column</button>
+            <button data-cmd="removeRow">− Row</button><button data-cmd="removeColumn">− Column</button></div>
+          <p class="kb-help">Click a size to insert a matrix with empty boxes, then type in each one (Tab moves to the next). 2 × 1 is a column vector. Right-click a matrix in the editor to change its brackets.</p>
+        </div></div>`;
     }
-    this.target = el; this.bind = this.textBind;
-    el.focus();
-    this._set(out, caret);
-    this.mxEdit = null; this.mx = newMatrix();
-    this.renderMx();
-    this.editor.toast('Matrix inserted');
+    if (this.palTab === 'Formulae') {
+      // each formula is shown as it will look (its name is the tooltip)
+      const mine = this.editor.store.settings.customFormulae || [];
+      return `<div class="kb-pal-formulae">
+        <div class="kb-fhead">My templates</div>
+        ${mine.map((f, i) => `<div class="kb-fcustom"><button data-fc="${i}" title="${esc(f.name || f.tex)}">${mathHTML(f.tex)}</button><button class="kb-fdel" data-fdel="${i}" title="Delete this template">×</button></div>`).join('')}
+        <div class="kb-fsave"><input type="text" class="kb-fname" placeholder="Name (optional)"><button data-fsave title="Save the equation in the editor above as one of your templates">+ Save the equation above</button></div>
+        <div class="kb-fhead">Text</div>
+        ${TEXT_TEMPLATES.map((t, i) => `<button data-ftext="${i}" title="${esc(t.name)}" class="kb-ftext"><span>${t.name === 'Diagram NOT accurately drawn' ? 'Diagram <b>NOT</b><br>accurately drawn' : esc(t.name)}</span></button>`).join('')}
+        ${TABS.Formulae.map((k, i) => (k.act === 'heading'
+    ? `<div class="kb-fhead">${esc(k.label)}</div>`
+    : `<button data-fm="${i}" title="${esc(k.label)}">${mathHTML(k.ins)}</button>`)).join('')}</div>`;
+    }
+    return `<div class="kb-pal-grid">${PALETTES[this.palTab].map((p, i) => {
+      const face = p.label ? `<span class="kb-pal-txt">${esc(p.label)}</span>` : mathHTML(p.tpl.replace(/#0|#\?|#@/g, '\\square'));
+      return `<button data-p="${i}" title="${esc(p.title)}">${face}</button>`;
+    }).join('')}</div>`;
   }
 
+  // ------------------------------------------------------------ clicks
+  _click(e) {
+    const q = (s) => e.target.closest(s);
+    if (q('[data-close]')) { this.hide(); return; }
+    const mode = q('[data-mode]');
+    if (mode) { this.mode = mode.dataset.mode; this.render(); if (this.mode === 'equation') this._withField((mf) => mf.focus()); return; }
+    const disp = q('[data-disp]');
+    if (disp) { this.display = disp.dataset.disp === '1'; this.render(); this.mf?.focus(); return; }
+    const act = q('[data-eqact]')?.dataset.eqact;
+    if (act === 'insert') { this._insert(); return; }
+    if (act === 'clear') { if (this.mf) { this.mf.value = ''; this.mf.focus(); } return; }
+    if (act === 'new') { this.edit.chip = null; if (this.mf) { this.mf.value = ''; this.mf.focus(); } this.render(); return; }
+    const pal = q('[data-pal]');
+    if (pal) { this.palTab = pal.dataset.pal; this.render(); return; }
+    const p = q('[data-p]');
+    if (p) { this._put(PALETTES[this.palTab][+p.dataset.p].tpl); return; }
+    const fm = q('[data-fm]');
+    if (fm) { this._put(TABS.Formulae[+fm.dataset.fm].ins); return; }
+    const fc = q('[data-fc]');
+    if (fc) { this._put(this.editor.store.settings.customFormulae[+fc.dataset.fc].tex); return; }
+    const fdel = q('[data-fdel]');
+    if (fdel) { const list = [...(this.editor.store.settings.customFormulae || [])]; list.splice(+fdel.dataset.fdel, 1); this.editor.store.setSetting('customFormulae', list); this.render(); return; }
+    if (q('[data-fsave]')) {
+      const tex = this._latex();
+      if (!tex) { this.editor.toast('Build an equation in the editor first, then save it'); return; }
+      const name = this.$('.kb-fname')?.value.trim() || '';
+      this.editor.store.setSetting('customFormulae', [...(this.editor.store.settings.customFormulae || []), { name, tex }]);
+      this.editor.toast('Saved to My templates');
+      this.render();
+      return;
+    }
+    const ft = q('[data-ftext]');
+    if (ft) {
+      // text templates go straight into the label (or a new text box)
+      const t = TEXT_TEMPLATES[+ft.dataset.ftext], box = this._box();
+      if (box) box.insertLabel(t.label); else { this.editor.addText(t.label, { align: 'left' }); this.editor.toast('Added a new text box'); }
+      return;
+    }
+    const br = q('[data-mxbr]');
+    if (br) { this.mxBr = br.dataset.mxbr; this.render(); return; }
+    const mx = q('[data-mx]');
+    if (mx) { const [r, c] = mx.dataset.mx.split(',').map(Number); this._put(matrixTemplate(r, c, this.mxBr)); return; }
+    const cmd = q('[data-cmd]');
+    if (cmd && cmd.closest('.kb-matrix')) { this._withField((mf) => { mf.focus(); mf.executeCommand(cmd.dataset.cmd); }); return; }
+    const tab = q('[data-tab]');
+    if (tab) { this.symTab = tab.dataset.tab; this.render(); return; }
+    const k = q('[data-k]');
+    if (k) this.press(TABS[this.symTab][+k.dataset.k]);
+  }
+
+  /** Put a template or symbol into the equation editor at the cursor (filling the selection). */
+  _put(tpl) {
+    this._withField((mf) => {
+      mf.focus();
+      mf.insert(tpl, { insertionMode: 'replaceSelection', selectionMode: tpl.includes('#?') || tpl.includes('#0') ? 'placeholder' : 'after', focus: true });
+    });
+  }
+
+  // ------------------------------------------------------------ symbols keyboard
   press(k) {
-    // the property panel may have been redrawn since: find the same box again
     if (this.target && !this.target.isConnected && this.bind) this.target = this.root.querySelector(`[data-b="${this.bind}"]`);
     const el = this.target;
-    if (!el || !el.isConnected) { this.editor.toast('Click in a text box first, then use the keyboard'); return; }
+    if (!el || !el.isConnected) {
+      if (k.act || k.ins == null) return;
+      // a structure goes through the equation editor; anything else becomes a new text box
+      if (k.math && (k.ins.includes('¦') || /\{\}/.test(k.ins))) {
+        this.edit = { box: null, bind: null, chip: null }; this.mode = 'equation'; this.render();
+        const tpl = k.ins.replace('¦', '#0').replace(/\{\}/g, '{#?}');
+        this._withField((mf) => { mf.value = ''; this._put(tpl); });
+        return;
+      }
+      this._newTextBox(k.math ? `$${k.ins.trim()}$` : k.ins);
+      return;
+    }
+    if (el.tagName === 'MDE-RICHTEXT') { this._pressRich(el, k); return; }
     el.focus();
     const v = el.value;
     let a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
@@ -255,12 +354,10 @@ export class MathKeyboard {
     if (k.act === 'left') { el.setSelectionRange(Math.max(0, a - 1), Math.max(0, a - 1)); return; }
     if (k.act === 'right') { el.setSelectionRange(Math.min(v.length, b + 1), Math.min(v.length, b + 1)); return; }
     if (k.act === 'clear') { this._set('', 0); return; }
-    const inMx = !!el.closest('.kb-mxwrap');
-    const isExpr = !inMx && el.dataset.kb === 'expr';
+    const isExpr = el.dataset.kb === 'expr';
     let ins = isExpr ? (k.expr !== undefined ? k.expr : k.ins) : k.ins;
     if (ins == null) return;
-    if (!isExpr && !inMx && k.math) {
-      // LaTeX commands need maths mode: wrap in $...$ unless the cursor is already inside $...$
+    if (!isExpr && k.math) {
       const inMath = ((v.slice(0, a).match(/(?<!\\)\$/g) || []).length % 2) === 1;
       if (!inMath) ins = `$${ins.includes('¦') ? ins : `${ins}¦`}$`;
     }
@@ -270,7 +367,34 @@ export class MathKeyboard {
     ins = ins.replace('¦', sel);
     this._set(v.slice(0, a) + ins + v.slice(b), a + caret + sel.length);
   }
-
+  /** Symbols into a label box: text symbols as text; maths (powers, roots, …) through the equation editor. */
+  _pressRich(el, k) {
+    if (k.act === 'back') { el.deleteBackward(); return; }
+    if (k.act === 'clear') { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.focus(); return; }
+    if (k.act === 'left' || k.act === 'right') { el.focus(); window.getSelection().modify('move', k.act === 'left' ? 'backward' : 'forward', 'character'); return; }
+    if (k.ins == null) return;
+    if (!k.math) { el.insertText(k.ins); return; }
+    // a structure (has a box to fill): build it in the equation editor
+    if (k.ins.includes('¦') || /\{\}/.test(k.ins)) {
+      this.edit = { box: el, bind: el.dataset.b, chip: null };
+      this.mode = 'equation';
+      this.render();
+      const tpl = k.ins.replace('¦', '#0').replace(/\{\}/g, '{#?}');
+      this._withField((mf) => { mf.value = ''; this._put(tpl); });
+      return;
+    }
+    el.insertEquation(k.ins.trim(), false);
+  }
+  /** Nothing to type into: add a new text box (in the middle of the view) holding this, and keep using it. */
+  _newTextBox(label) {
+    this.editor.addText(label);
+    this.editor.toast('Added a new text box');
+    setTimeout(() => {
+      const b = this.root.querySelector('.mde-props .pp-textfirst mde-richtext');
+      if (b) { this.edit = { box: b, bind: b.dataset.b, chip: null }; this.target = b; this.bind = b.dataset.b; }
+      this.render();
+    }, 60);
+  }
   _set(value, caret) {
     const el = this.target;
     el.value = value;

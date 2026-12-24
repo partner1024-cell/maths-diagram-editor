@@ -1,3 +1,4 @@
+import './richtext.js';
 // Property panel.
 // Whole object selected → standard Line / Fill / Text / Opacity controls that apply to every part,
 // then the object's own options, then a list of its parts.
@@ -16,8 +17,9 @@ function setPath(o, path, v) {
   const t = ks.reduce((a, k) => (a[k] ??= {}), o);
   if (v === undefined) delete t[last]; else t[last] = v;
 }
-const STYLE_KEYS = new Set(['color', 'lw', 'dash', 'fill', 'fillOpacity', 'fontSize', 'textColor', 'opacity', 'arrow', 'font', 'bold', 'italic', 'bg', 'border', 'arrowSize']);
-const OBJ_TO_PS = { color: 'color', lw: 'lw', dash: 'dash', fill: 'fill', fillOpacity: 'fillOpacity', textColor: 'textColor', fontSize: 'size', arrow: 'arrow', opacity: 'opacity', font: 'font', bold: 'bold', italic: 'italic', bg: 'bg', border: 'border', arrowSize: 'arrowSize' };
+const CLOSED_SECTIONS = new Set(['Line', 'Fill', 'Point', 'Text style', 'Opacity']);
+const STYLE_KEYS = new Set(['color', 'lw', 'dash', 'fill', 'fillOpacity', 'fontSize', 'textColor', 'opacity', 'arrow', 'font', 'bold', 'italic', 'bg', 'border', 'arrowSize', 'pad', 'borderW', 'underline', 'align', 'lineOpacity', 'textOpacity']);
+const OBJ_TO_PS = { color: 'color', lw: 'lw', dash: 'dash', fill: 'fill', fillOpacity: 'fillOpacity', textColor: 'textColor', fontSize: 'size', arrow: 'arrow', opacity: 'opacity', font: 'font', bold: 'bold', italic: 'italic', bg: 'bg', border: 'border', arrowSize: 'arrowSize', pad: 'pad', borderW: 'borderW', underline: 'underline', align: 'align', lineOpacity: 'lineOpacity', textOpacity: 'textOpacity' };
 const DASHES = [['solid', '<svg viewBox="0 0 30 8"><path d="M2 4H28"/></svg>'], ['dashed', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="5 4"/></svg>'], ['dotted', '<svg viewBox="0 0 30 8"><path d="M2 4H28" stroke-dasharray="0.1 4" stroke-linecap="round"/></svg>']];
 const ARROWS = [['none', '—'], ['end', '→'], ['start', '←'], ['both', '↔']];
 const EXPR_KEYS = new Set(['expr', 'upper', 'lower']);
@@ -34,6 +36,10 @@ export class PropertiesPanel {
     this.editor = editor;
     this.actions = [];
     host.addEventListener('input', (e) => this._onInput(e, false));
+    this.openSecs = {};
+    host.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('details[data-sec]')) { if (d.dataset.auto) { delete d.dataset.auto; return; } this.openSecs[d.dataset.sec] = d.open; } }, true);
+    // the formatting buttons must not take the text selection away from the label box
+    host.addEventListener('mousedown', (e) => { if (e.target.closest('.pp-rtbar') && !e.target.closest('input')) e.preventDefault(); });
     host.addEventListener('change', (e) => this._onInput(e, true));
     host.addEventListener('click', (e) => this._onClick(e));
     store.on((reason, source) => this._onStore(reason, source));
@@ -51,7 +57,7 @@ export class PropertiesPanel {
     if (this._raf) return;
     this._raf = requestAnimationFrame(() => {
       this._raf = null;
-      if (this.host.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if (this.host.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT|MDE-RICHTEXT/.test(document.activeElement.tagName)) return;
       this.build();
     });
   }
@@ -112,7 +118,21 @@ export class PropertiesPanel {
   }
 
   /** Text box with a maths-keyboard button. expr = formula box (keyboard types sqrt(), pi ...). */
-  textBox(b, v, { area = false, rows = 2, expr = false, plain = false, placeholder = '' } = {}) {
+  textBox(b, v, { area = false, rows = 2, expr = false, plain = false, placeholder = '', rich = !expr && !plain && !area } = {}) {
+    // (area + rich = a text box: Enter starts a new line)
+    // labels: ordinary text with equations shown as real maths (click one to edit it)
+    if (rich && !this.store.settings.rawLatex) {
+      // formatting for the selected part of the text: bold, italic, underline, colour
+      const bar = `<div class="pp-rtbar">`
+        + `<button data-act="fmt" data-cmd="bold" data-for="${b}" title="Bold (selected text)"><b>B</b></button>`
+        + `<button data-act="fmt" data-cmd="italic" data-for="${b}" title="Italic (selected text)"><i>I</i></button>`
+        + `<button data-act="fmt" data-cmd="underline" data-for="${b}" title="Underline (selected text)"><u>U</u></button>`
+        + `<div class="pp-chipwrap"><button class="pp-rtcol" data-act="cpop" title="Colour of the selected text"><span>A</span><i></i></button><div class="pp-cpop">${this.swatches(`rt:${b}`, '')}</div></div>`
+        + `</div>`;
+      return `${bar}<div class="pp-textbox pp-rich"><mde-richtext data-b="${b}" data-value="${esc(v ?? '')}" data-placeholder="${esc(placeholder || 'Type here…')}" ${area ? 'data-multiline' : ''}></mde-richtext>`
+        + `<button class="pp-kb pp-eqbtn" data-act="eq" data-for="${b}" title="Insert an equation (equation editor)">∑</button>`
+        + `<button class="pp-kb" data-act="kb" data-for="${b}" title="Maths keyboard">⌨</button></div>`;
+    }
     const kb = expr ? 'data-kb="expr"' : '';
     const box = area
       ? `<textarea data-b="${b}" rows="${rows || 2}" spellcheck="false" ${kb} placeholder="${esc(placeholder)}">${esc(v)}</textarea>`
@@ -121,12 +141,24 @@ export class PropertiesPanel {
     return `<div class="pp-textbox">${box}<button class="pp-kb" data-act="kb" data-for="${b}" title="Maths keyboard">⌨</button></div>`;
   }
   row(label, control, cls = '') { return `<div class="pp-row ${cls}">${label ? `<label>${esc(label)}</label>` : ''}${control}</div>`; }
-  section(title, body, open = true) { return body ? `<details class="pp-sec" ${open ? 'open' : ''}><summary>${esc(title)}</summary>${body}</details>` : ''; }
+  // colour / style sections start closed (the toolbar does these too); whether each is open is remembered
+  section(title, body, open = !CLOSED_SECTIONS.has(title)) {
+    const isOpen = this.openSecs?.[title] ?? open;
+    return body ? `<details class="pp-sec" data-sec="${esc(title)}" ${isOpen ? 'open' : ''}><summary>${esc(title)}</summary>${body}</details>` : '';
+  }
 
   /** Render a type's field schema (used for options and part features). */
   fieldsHTML(fields, o, bPrefix = 'o:') {
+    // label text can be typed straight onto the diagram, so those boxes go in a closed "Labels" section
+    const top = bPrefix === 'o:' && !fields.some((f) => f.inline);
+    const labelBoxes = [];
     const parts = fields.map((f) => {
       if (f.show && !f.show(o)) return '';
+      if (top && f.key && (!f.type || f.type === 'text') && !EXPR_KEYS.has(f.key) && /label|title/i.test(f.key) && !/labels$/i.test(f.key)) {
+        const b = `${bPrefix}${f.key}`, v = getPath(o, f.key) ?? f.fallback;
+        labelBoxes.push(this.row(f.label, this.textBox(b, v, {})) + (f.help ? `<div class="pp-help">${esc(f.help)}</div>` : ''));
+        return '';
+      }
       if (f.key && STYLE_KEYS.has(f.key)) return '';
       const b = f.key ? `${bPrefix}${f.key}` : '';
       let v = f.value ? f.value(o) : f.key ? getPath(o, f.key) : undefined;
@@ -164,7 +196,10 @@ export class PropertiesPanel {
       }
     });
     // drop headings with nothing under them (e.g. style headings whose controls live in the Line / Text sections)
-    return parts.filter((h, i) => !(h.startsWith('<h6>') && (i === parts.length - 1 || parts.slice(i + 1).find((x) => x)?.startsWith('<h6>') || !parts.slice(i + 1).some((x) => x)))).join('');
+    const html = parts.filter((h, i) => !(h.startsWith('<h6>') && (i === parts.length - 1 || parts.slice(i + 1).find((x) => x)?.startsWith('<h6>') || !parts.slice(i + 1).some((x) => x)))).join('');
+    if (!labelBoxes.length) return html;
+    const open = this.openSecs?.['Label text'] ?? false;
+    return `${html}<details class="pp-sub" data-sec="Label text" ${open ? 'open' : ''}><summary>Label text <small>(or click a label on the diagram and type)</small></summary>${labelBoxes.join('')}</details>`;
   }
 
   // -------------------------------------------------------------------- build
@@ -173,6 +208,7 @@ export class PropertiesPanel {
     this.actions = [];
     const o = this.store.selectedObject;
     if (!o) this.host.innerHTML = this._emptyHTML();
+    else if (this.store.multi.length) this.host.innerHTML = `<div class="pp-head"><b>${this.store.selection.length} objects selected</b></div><div class="pp-body pp-multi-sel"><p>Drag any of them to move them all together. Ctrl + click (⌘ on a Mac) adds or removes an object.</p><p>Group them to resize or turn them together:</p><button class="pp-btn pp-btn-wide" data-act="groupsel">Group these objects</button></div>`;
     else if (this.store.part) this.host.innerHTML = this._partHTML(o, this.store.part);
     else this.host.innerHTML = this._objectHTML(o);
     this.host.scrollTop = scroll;
@@ -195,7 +231,7 @@ export class PropertiesPanel {
   /** The words of a label always come first. */
   _textFirst(bind, value, label = 'Text', multiline = false) {
     if (!bind) return '';
-    return `<div class="pp-textfirst">${this.row(label, this.textBox(bind, value, { area: multiline, rows: 2, placeholder: 'Type a label… (⌨ for maths)' }))}</div>`;
+    return `<div class="pp-textfirst">${this.row(label, this.textBox(bind, value, { area: multiline, rows: 2, rich: true, placeholder: 'Type a label… (∑ for an equation)' }))}</div>`;
   }
 
   _styleSections(get, b, has) {
@@ -205,6 +241,7 @@ export class PropertiesPanel {
         this.row('Colour', this.swatches(b('color'), get('color'), { none: true }))
         + this.row('Thickness', this.slider(b('lw'), get('lw') ?? 0.8, 0, 4, 0.1, 'pt'))
         + this.row('Style', this.seg(b('dash'), get('dash') ?? 'solid', DASHES))
+        + this.row('Line opacity', this.slider(b('lineOpacity'), get('lineOpacity') ?? 1, 0.05, 1, 0.05, 'pct'))
         + (has.arrow ? this.row('Arrows', this.seg(b('arrow'), get('arrow') ?? 'none', ARROWS)) : '')
         + (has.arrowHeads ? this.row('Arrow-head size', this.slider(b('arrowSize'), get('arrowSize') ?? 1, 0.5, 3, 0.1, 'x')) : ''));
     }
@@ -223,9 +260,14 @@ export class PropertiesPanel {
         this.row('Size', `<select data-b="${b(has.sizeKey)}">${FONT_SIZE_OPTIONS.map(([k, l]) => `<option value="${k}" ${k === (get(has.sizeKey) ?? 'normalsize') ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
         + this.row('Colour', this.swatches(b('textColor'), get('textColor')))
         + this.row('Font', this.seg(b('font'), get('font') || this.store.settings.font || 'serif', [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Typewriter']]))
-        + `<div class="pp-inline2">${this.toggle(b('bold'), get('bold'), 'Bold')}${this.toggle(b('italic'), get('italic'), 'Italic')}</div>`
+        + (has.inlineFmt ? '' : `<div class="pp-inline2">${this.toggle(b('bold'), get('bold'), 'Bold')}${this.toggle(b('italic'), get('italic'), 'Italic')}${this.toggle(b('underline'), get('underline'), 'Underline')}</div>`)
+        + this.row('Alignment', this.seg(b('align'), get('align') || 'center', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]))
         + this.row('Background', this.swatches(b('bg'), get('bg') || 'none', { none: true }))
         + this.row('Box outline', this.swatches(b('border'), get('border') || 'none', { none: true }))
+        + ((get('bg') && get('bg') !== 'none') || (get('border') && get('border') !== 'none')
+          ? this.row('Padding (space inside the box)', this.slider(b('pad'), get('pad') ?? 2.5, 0, 15, 0.5, 'pt'))
+            + (get('border') && get('border') !== 'none' ? this.row('Outline thickness', this.slider(b('borderW'), get('borderW') ?? 0.6, 0.2, 4, 0.1, 'pt')) : '')
+          : '')
         + (has.moved ? '<button class="pp-btn" data-act="resetpos">Put label back in its automatic position</button>' : ''));
     }
     html += this.section('Opacity', this.slider(b('opacity'), get('opacity') ?? 1, 0.05, 1, 0.05, 'pct'), false);
@@ -240,7 +282,7 @@ export class PropertiesPanel {
     const has = {
       line: 'lw' in o && 'color' in o, arrow: 'arrow' in o, fill: 'fillOpacity' in o && 'fill' in o,
       arrowHeads: 'arrow' in o || prims0.some((p) => p.arrow && p.arrow !== 'none'),
-      text: 'fontSize' in o || prims0.some((p) => p.k === 'text'), sizeKey: 'fontSize',
+      text: 'fontSize' in o || prims0.some((p) => p.k === 'text'), sizeKey: 'fontSize', inlineFmt: o.type === 'text',
     };
     const mainKey = def.textKey?.(o, 'text') ?? def.textKey?.(o, 'label') ?? null;
     const fields = getFields(o).filter((f) => !(f.key && STYLE_KEYS.has(f.key)) && f.key !== mainKey);
@@ -255,7 +297,9 @@ export class PropertiesPanel {
     const chips = this._partsList(o, [...parts, ...hidden.filter((p) => !parts.includes(p))]);
     return this._header(o, null)
       + `<div class="pp-body">`
-      + this._textFirst(mainKey && `o:${mainKey}`, mainKey && getPath(o, mainKey), o.type === 'text' ? 'Text' : 'Label', o.type === 'text')
+      + (o.type === 'text' || !mainKey ? this._textFirst(mainKey && `o:${mainKey}`, mainKey && getPath(o, mainKey), 'Text', true)
+        // a label can be typed straight onto the diagram, so its box starts tucked away
+        : `<details class="pp-sub pp-labelsub" data-sec="Label text" ${this.openSecs?.['Label text'] ? 'open' : ''}><summary>Label <small>(or click the label on the diagram and type)</small></summary>${this._textFirst(`o:${mainKey}`, getPath(o, mainKey), 'Label', false)}</details>`)
       + (parts.length ? '<div class="pp-help pp-tip">Tip: click a selected object again to pick out one part (a side, a label…).</div>' : '')
       // charts: the data table comes first
       + (dataFirst ? this.section(def.optionsTitle || 'Data & options', opts) : '')
@@ -297,12 +341,12 @@ export class PropertiesPanel {
     const ov = o.ps?.[part] || {};
     const stroked = prims.find(isStroked), dot = prims.find((p) => p.k === 'dot'), text = prims.find((p) => p.k === 'text');
     const fillp = prims.find((p) => (p.fill && p.fill !== 'none') || p.fillable);
-    const first = { color: (stroked || dot)?.color, lw: stroked?.lw, dash: stroked?.dash, arrow: stroked?.arrow, fill: fillp?.fill, fillOpacity: fillp?.fillOpacity ?? 0, textColor: text?.color, size: text?.size, bold: text?.bold, italic: text?.italic, arrowSize: stroked?.arrowSize, r: dot?.r, font: text?.font, bg: text?.bg, border: text?.border };
+    const first = { color: (stroked || dot)?.color, lw: stroked?.lw, dash: stroked?.dash, arrow: stroked?.arrow, fill: fillp?.fill, fillOpacity: fillp?.fillOpacity ?? 0, textColor: text?.color, size: text?.size, bold: text?.bold, italic: text?.italic, underline: text?.underline, align: text?.align, lineOpacity: stroked?.drawOpacity, arrowSize: stroked?.arrowSize, pad: text?.pad, borderW: text?.borderW, r: dot?.r, font: text?.font, bg: text?.bg, border: text?.border };
     const get = (k) => (ov[k] ?? first[k]);
     const b = (k) => `p:${k}`;
     const textKey = def.textKey?.(o, part);
     const has = {
-      line: !!stroked, arrow: prims.some((p) => p.arrowable && !p.closed), arrowHeads: prims.some((p) => p.arrowable && !p.closed), fill: !!fillp, point: !!dot && !stroked, text: !!text, sizeKey: 'size', bold: true, fontOpts: true,
+      line: !!stroked, arrow: prims.some((p) => p.arrowable && !p.closed), arrowHeads: prims.some((p) => p.arrowable && !p.closed), fill: !!fillp, point: !!dot && !stroked, text: !!text, sizeKey: 'size', bold: true, fontOpts: true, inlineFmt: !!this.store.part && !!def.textKey?.(o, this.store.part),
       textBind: text ? (textKey ? `o:${textKey}` : 'p:text') : null, textValue: text ? (textKey ? getPath(o, textKey) : (ov.text ?? text.text)) : '',
       moved: !!(ov.dx || ov.dy),
     };
@@ -342,7 +386,8 @@ export class PropertiesPanel {
         + this.row('Sub-dots (snap to these as well as whole units)', this.seg('s:subGrid', s.subGrid || 0, sizes, 'num'))
         + this.row('Angle snapping (pie charts, rotation of circle points)', this.seg('s:angleSnap', s.angleSnap ?? 10, [[5, '5°'], [10, '10°'], [15, '15°'], [20, '20°'], [30, '30°']], 'num'))
         + this.row('Background colour', this.swatches('s:background', s.background)))}
-      ${this.section('Text', this.row('Font for all text (a label can still choose its own)', this.seg('s:font', s.font || 'serif', [['serif', 'Serif'], ['sans', 'Sans serif']])))}
+      ${this.section('Text', this.row('Font for all text (a label can still choose its own)', this.seg('s:font', s.font || 'serif', [['serif', 'Serif'], ['sans', 'Sans serif']]))
+        + this.toggle('s:rawLatex', s.rawLatex, 'Edit labels as LaTeX source (advanced – shows $…$ instead of the maths)'))}
       ${this.section('Palette themes',
     `<div class="pp-themes">${themes}</div>
          <label class="pp-toggle"><input type="checkbox" class="theme-recolour" checked><span></span>Also recolour the current diagram</label>`)}
@@ -361,6 +406,13 @@ export class PropertiesPanel {
 
   // -------------------------------------------------------------------- applying changes
   apply(bind, value, { structural = false, key = null } = {}) {
+    // colour for the selected part of a label box's text
+    if (bind.startsWith('rt:')) {
+      const box = this.host.querySelector(`mde-richtext[data-b="${CSS.escape(bind.slice(3))}"]`);
+      box?.format('foreColor', !value || value === 'none' ? '#000000' : value);
+      this.host.querySelectorAll('.pp-chipwrap.open').forEach((w) => w.classList.remove('open'));
+      return;
+    }
     const [scope, path] = [bind.slice(0, 1), bind.slice(2)];
     if (scope === 's') { this.store.setSetting(path, value); return; }
     const o = this.store.selectedObject;
@@ -397,7 +449,7 @@ export class PropertiesPanel {
     }
     const bind = el.dataset.b;
     if (!bind) return;
-    const isText = el.type === 'text' || el.tagName === 'TEXTAREA' || el.type === 'number';
+    const isText = el.type === 'text' || el.tagName === 'TEXTAREA' || el.type === 'number' || el.tagName === 'MDE-RICHTEXT';
     if (el.type === 'range') {
       el.nextElementSibling.textContent = FMT[el.dataset.fmt || 'plain'](parseFloat(el.value));
       this.apply(bind, parseFloat(el.value), { structural: committed });
@@ -467,6 +519,8 @@ export class PropertiesPanel {
       return;
     }
     if (act === 'kb') { const el = this.host.querySelector(`[data-b="${b.dataset.for}"]`); this.editor.keyboard.show(el); return; }
+    if (act === 'fmt') { this.host.querySelector(`mde-richtext[data-b="${CSS.escape(b.dataset.for)}"]`)?.format(b.dataset.cmd); return; }
+    if (act === 'eq') { const el = this.host.querySelector(`[data-b="${b.dataset.for}"]`); this.editor.keyboard.openEquation(el); return; }
     if (act === 'pal-download') { this.editor.download('palette.json', JSON.stringify({ name: 'My palette', colours: this.palette() }, null, 2), 'application/json'); return; }
     if (!o) return;
     const part = this.store.part;
@@ -474,6 +528,7 @@ export class PropertiesPanel {
     else if (act === 'part') this.store.select(o.id, b.dataset.part);
     else if (act === 'delete') this.store.remove(o.id);
     else if (act === 'duplicate') this.editor.duplicate();
+    else if (act === 'groupsel') this.editor.toggleGroup();
     else if (act === 'up') this.store.move(o.id, 1);
     else if (act === 'down') this.store.move(o.id, -1);
     else if (act === 'hidepart') { this.apply('p:hide', true, { structural: true }); this.store.select(o.id, null); }

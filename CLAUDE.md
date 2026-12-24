@@ -92,3 +92,6 @@ This is why the preview matches the compiled LaTeX. Never draw something in only
 - `arrowSize` (object or part) scales arrow heads; TikZ then uses `Stealth[scale=…]` from arrows.meta (loaded in standalone output).
 - Venn fills: `o.fills = { A: colour, AB: colour, out: colour }`; `regionAt(o, point)` is used by the paint bucket (`editor.paint`).
 - The matrix builder lives in `ui/keyboard.js` (`matrixToLatex`, `findMatrix`); labels may contain `\left| \begin{matrix} … \end{matrix} \right.` and a power `^{…}` after a matrix.
+- Maths labels are drawn on the canvas by MathJax (`core/mathjax.js`, SVG output, cached): the whole label becomes one TeX expression (text parts → `\\text{}`), so the canvas matches the LaTeX output. `labelWidthEm`/`labelHeightEm` measure maths labels exactly.
+- Label boxes in the panel are `<mde-richtext>` (`ui/richtext.js`): text plus equation chips; value = the label string (`$…$`, `$\\displaystyle …$`). Clicking a chip fires `mde-editeq`.
+- The equation editor is MathLive (`ui/keyboard.js`, loaded on first use; its fonts are copied to `public/mathlive-fonts/`). Palettes and symbol keys are in `ui/maths-data.js` (MathLive templates: `#0` selection, `#@` previous term, `#?` empty box).

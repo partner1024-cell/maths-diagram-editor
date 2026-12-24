@@ -1,5 +1,6 @@
+import { primsBBox } from '../core/render-svg.js';
 // Shared property-field groups and drawing helpers used by all modules.
-import { FONT_SIZE_OPTIONS, FONT_SIZES, PT, labelWidthEm } from '../core/text.js';
+import { FONT_SIZE_OPTIONS, FONT_SIZES, PT, labelWidthEm, labelHeightEm } from '../core/text.js';
 import { add, sub, mul, norm, perp, polar, angDeg, norm360, toRad } from '../core/geom.js';
 
 export const DASH_OPTIONS = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']];
@@ -48,7 +49,7 @@ export function shiftSlot(s, dx, dy) { if (s && !s.ref) { s.x += dx; s.y += dy; 
 // ---- style extractors ----
 export const S = (o) => ({ color: o.color, lw: o.lw, dash: o.dash });
 export const F = (o) => (o.fillOpacity > 0 ? { fill: o.fill, fillOpacity: o.fillOpacity } : {});
-export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize', ...(o.font ? { font: o.font } : {}), ...(o.bold ? { bold: true } : {}), ...(o.italic ? { italic: true } : {}), ...(o.bg && o.bg !== 'none' ? { bg: o.bg } : {}), ...(o.border && o.border !== 'none' ? { border: o.border } : {}) });
+export const T = (o) => ({ color: o.textColor ?? '#000000', size: o.fontSize ?? 'normalsize', ...(o.font ? { font: o.font } : {}), ...(o.bold ? { bold: true } : {}), ...(o.italic ? { italic: true } : {}), ...(o.underline ? { underline: true } : {}), ...(o.align && o.type !== 'text' ? { align: o.align } : {}), ...(o.pad != null ? { pad: o.pad } : {}), ...(o.borderW != null ? { borderW: o.borderW } : {}), ...(o.bg && o.bg !== 'none' ? { bg: o.bg } : {}), ...(o.border && o.border !== 'none' ? { border: o.border } : {}) });
 /** Whole centimetres per axis step, so ticks and grid lines land on the canvas dots (at least ~6 cm long). */
 export function cmPerStep(nSteps) { let u = 1; while (nSteps * u < 6 && u < 8) u *= 2; return u; }
 /** Size a frame so that each axis step is a whole number of centimetres, with its corner on a dot. */
@@ -74,6 +75,30 @@ export const axisArrow = (start, end) => (start === 'arrow' ? (end === 'arrow' ?
 export const axisEndFields = (startKey = 'axisStart', endKey = 'axisEnd', fbStart = 'none', fbEnd = 'none') => [
   { type: 'row', label: 'Axis ends', fields: [{ key: startKey, label: 'Start', type: 'select', options: AXIS_ENDS, fallback: fbStart }, { key: endKey, label: 'End', type: 'select', options: AXIS_ENDS, fallback: fbEnd }] },
 ];
+/**
+ * Give a chart type a title that can be switched on and off: it sits centred above the chart,
+ * bold by default (the bold is part of the text, so it can be changed in the text box).
+ */
+export function addChartTitle(def) {
+  const { render, fields, defaults, textKey, partName } = def;
+  def.defaults = (a) => ({ ...defaults(a), showTitle: false, title: '\\textbf{Chart title}' });
+  def.render = function (o, ctx) {
+    const out = render.call(this, o, ctx);
+    if (!o.showTitle) return out;
+    const [x0, , x1, y1] = primsBBox(out);
+    if (!isFinite(x0)) return out;
+    out.push({ k: 'text', p: [(x0 + x1) / 2, y1 + 0.5], anchor: 'south', text: o.title ?? '\\textbf{Chart title}', ...T(o), size: o.titleSize || 'large', part: 'charttitle' });
+    return out;
+  };
+  def.fields = (o) => [
+    { key: 'showTitle', label: 'Title', type: 'toggle' },
+    { key: 'title', label: 'Title text', type: 'text', show: (x) => x.showTitle },
+    { key: 'titleSize', label: 'Title size', type: 'select', options: FONT_SIZE_OPTIONS, fallback: 'large', show: (x) => x.showTitle },
+    ...(typeof fields === 'function' ? fields(o) : fields || []),
+  ];
+  def.textKey = (o, p) => (p === 'charttitle' ? 'title' : textKey?.(o, p) ?? null);
+  def.partName = (o, p) => (p === 'charttitle' ? 'Title' : partName ? partName(o, p) : p);
+}
 export const FONT_OPTIONS = [['serif', 'Serif'], ['sans', 'Sans'], ['mono', 'Typewriter']];
 
 export const fontCm = (size) => (FONT_SIZES[size] ?? 10) * PT;
@@ -81,7 +106,7 @@ export const fontCm = (size) => (FONT_SIZES[size] ?? 10) * PT;
 /** Point at which to centre a label so it sits clear of `p`, in direction `dir` (unit vector). */
 export function labelOffset(p, dir, text, size = 'normalsize', gap = 0.12) {
   const fs = fontCm(size);
-  const w = labelWidthEm(text) * fs, h = fs * 0.9;
+  const w = labelWidthEm(text) * fs, h = labelHeightEm(text) * fs;
   const d = norm(dir);
   const off = gap + Math.abs(d[0]) * w / 2 + Math.abs(d[1]) * h / 2;
   return add(p, mul(d, off));
@@ -199,4 +224,11 @@ export function mirrorAbout(c, phi) {
 const r3 = (v) => Math.round(v * 1000) / 1000;
 /** Apply a transform to a free slot ({x, y}); attached slots follow their target instead. */
 export function mapSlot(s, T) { if (s && !s.ref && typeof s.x === 'number') { const q = T.f([s.x, s.y]); s.x = r3(q[0]); s.y = r3(q[1]); } }
-export function mapAngle(a, T) { return T.rot != null ? a + T.rot : 2 * T.mirror - a; }
+export function mapAngle(a, T) {
+  if (T.sx != null) { const r = toRad(a); return (Math.atan2(Math.sin(r) * T.sy, Math.cos(r) * T.sx) * 180) / Math.PI; }
+  return T.rot != null ? a + T.rot : 2 * T.mirror - a;
+}
+/** Resize about a point (from the corner handles): x and y scale factors. */
+export function scaleAbout(c, sx, sy) {
+  return { sx, sy, f: ([x, y]) => [c[0] + (x - c[0]) * sx, c[1] + (y - c[1]) * sy], g: [sx, 0, 0, sy, c[0] - sx * c[0], c[1] - sy * c[1]] };
+}

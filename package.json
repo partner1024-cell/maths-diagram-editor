@@ -12,5 +12,9 @@
   },
   "devDependencies": {
     "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "mathjax-full": "^3.2.2",
+    "mathlive": "^0.111.4"
   }
 }

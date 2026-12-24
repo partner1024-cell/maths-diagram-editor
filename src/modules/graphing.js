@@ -65,7 +65,8 @@ registerType({
     { type: 'row', label: 'Size (cm)', fields: [{ key: 'width', label: 'Width', type: 'number', step: 0.5, min: 1 }, { key: 'height', label: 'Height', type: 'number', step: 0.5, min: 1 }] },
     { type: 'heading', label: 'Appearance' },
     { key: 'grid', label: 'Grid', type: 'select', options: [['none', 'None'], ['major', 'Major lines'], ['minor', 'Major + minor (graph paper)']] },
-    { key: 'minorDiv', label: 'Minor lines: divisions per square', type: 'slider', min: 2, max: 10, step: 1, show: (o) => o.grid === 'minor' },
+{ key: 'minorDivX', label: 'Vertical minor lines: divisions across each square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivX ?? o.minorDiv ?? 5, show: (o) => o.grid === 'minor' },
+    { key: 'minorDivY', label: 'Horizontal minor lines: divisions up each square', type: 'slider', min: 2, max: 10, step: 1, fallback: 5, value: (o) => o.minorDivY ?? o.minorDiv ?? 5, show: (o) => o.grid === 'minor' },
     { key: 'gridColor', label: 'Grid colour', type: 'color' },
     { key: 'axisPos', label: 'Axes cross at', type: 'select', options: [['zero', 'Origin (0, 0)'], ['edge', 'Bottom-left (boxed)']] },
     { key: 'showNumbers', label: 'Show numbers', type: 'checkbox' },
@@ -113,8 +114,9 @@ registerType({
     const kx = G.k, t = T(o);
     const xt = ticks(o.xmin, o.xmax, o.xstep), yt = ticks(o.ymin, o.ymax, o.ystep);
     const grid = { color: o.gridColor, lw: 0.4 };
-    if (o.grid === 'minor' && o.minorDiv > 1) {
-      const mx = ticks(o.xmin, o.xmax, o.xstep / o.minorDiv), my = ticks(o.ymin, o.ymax, o.ystep / o.minorDiv);
+    const mdx = Math.max(1, o.minorDivX ?? o.minorDiv ?? 5), mdy = Math.max(1, o.minorDivY ?? o.minorDiv ?? 5);
+    if (o.grid === 'minor' && (mdx > 1 || mdy > 1)) {
+      const mx = mdx > 1 ? ticks(o.xmin, o.xmax, o.xstep / mdx) : [], my = mdy > 1 ? ticks(o.ymin, o.ymax, o.ystep / mdy) : [];
       mx.forEach((v) => out.push({ k: 'path', pts: [G.toW(v * kx, G.Y0), G.toW(v * kx, G.Y1)], ...grid, lw: 0.2, part: 'minorgrid' }));
       my.forEach((v) => out.push({ k: 'path', pts: [G.toW(G.X0, v), G.toW(G.X1, v)], ...grid, lw: 0.2, part: 'minorgrid' }));
     }
@@ -261,9 +263,10 @@ registerType({
 // ------------------------------------------------------------------ POINT ON GRAPH
 registerType({
   type: 'gpoint', label: 'Point (on axes)', space: 'graph',
-  defaults: (a) => childDefaults(a, { x: a?.x ?? 1, y: a?.y ?? 2, label: a?.label ?? 'A', showCoords: false, coordLabel: false, dropLines: false, labelPos: 'above right', style: 'dot', size: 2, color: STYLE_DEFAULTS.line, ...textDefaults }),
+  defaults: (a) => childDefaults(a, { x: a?.x ?? 1, y: a?.y ?? 2, onFn: a?.onFn ?? null, label: a?.label ?? 'A', showCoords: false, coordLabel: false, dropLines: false, labelPos: 'above right', style: 'dot', size: 2, color: STYLE_DEFAULTS.line, ...textDefaults }),
   fields: [
     axesField, ...posFields('x', 'y', 'Coordinates'),
+    { key: 'onFn', label: 'Stuck to the graph (drag it along the curve)', type: 'toggle', show: (o) => !!o.onFn },
     { key: 'label', label: 'Label', type: 'text' },
     { key: 'coordLabel', label: 'Add coordinates to label', type: 'checkbox' },
     { key: 'dropLines', label: 'Dashed lines to axes', type: 'checkbox' },
@@ -275,6 +278,7 @@ registerType({
   render(o, ctx) {
     const G = ctx.frameOf(o); if (!G) return [];
     const ax = ctx.byId.get(o.axesId);
+    o = { ...o, y: gpY(o, ctx) };
     const p = G.toW(o.x, o.y), out = [];
     if (o.dropLines) {
       const ax0 = ax.axisPos !== 'edge' && G.Y0 <= 0 && G.Y1 >= 0 ? 0 : G.Y0, ay0 = ax.axisPos !== 'edge' && G.X0 <= 0 && G.X1 >= 0 ? 0 : G.X0;
@@ -289,8 +293,34 @@ registerType({
     const l = labelPrim(p, text, o.labelPos, T(o)); if (l) out.unshift(l); // under the point, so a label box never hides it
     return out;
   },
-  handles: (o) => [{ p: [o.x, o.y], set: (o2, [x, y]) => { o2.x = x; o2.y = y; } }],
+  handles: (o, ctx) => {
+    const F = curveOf(o, ctx), G = ctx?.frameOf(o);
+    // stuck to a graph: slides smoothly along the curve (x follows the pointer, y comes from the graph)
+    if (F && G) {
+      return [{
+        p: [o.x, gpY(o, ctx)], free: true,
+        set: (o2, p) => {
+          const x = Math.min(F.X1 ?? G.X1, Math.max(F.X0 ?? G.X0, p[0]));
+          const y = F.f(x);
+          if (!isFinite(y)) return;
+          o2.x = Math.round(x * 1000) / 1000; o2.y = Math.round(y * 1000) / 1000;
+        },
+      }];
+    }
+    return [{ p: [o.x, o.y], set: (o2, [x, y]) => { o2.x = x; o2.y = y; } }];
+  },
+  onSet(n, path) { if (path === 'y') n.onFn = null; },
 });
+// a point stuck to a graph takes its y from the graph
+function curveOf(o, ctx) {
+  const fn = o.onFn && ctx?.byId.get(o.onFn);
+  return fn && fn.id !== o.id ? TYPES[fn.type]?.curveFrame?.(fn, ctx) || null : null;
+}
+function gpY(o, ctx) {
+  const F = curveOf(o, ctx);
+  const y = F ? F.f(+o.x) : NaN;
+  return isFinite(y) ? Math.round(y * 1e6) / 1e6 : o.y;
+}
 
 // ------------------------------------------------------------------ VERTICAL / HORIZONTAL LINE
 registerType({
@@ -354,6 +384,168 @@ registerType({
   ],
   translate: null,
 });
+
+
+// ------------------------------------------------------------------ REGION BETWEEN GRAPHS
+// The region enclosed by chosen graphs / lines (functions, tangents, parallel lines, x = a, y = b, the axes),
+// worked out live, so it follows when a graph changes. With a range it shades between two graphs from a to b
+// (x values, or y values).
+function regionBounds(o, ctx) {
+  const funcs = [], cuts = [];
+  for (const b of o.bounds || []) {
+    const t = ctx.byId.get(b.id);
+    if (!t) continue;
+    if (t.type === 'axes') {
+      if (t.id !== o.axesId) continue;
+      if (b.axis === 'x') funcs.push({ id: `${t.id}:x`, f: () => 0 }); else cuts.push({ id: `${t.id}:y`, x: 0 });
+    } else if (t.type === 'refline') {
+      if (t.axesId !== o.axesId) continue;
+      if (t.orient === 'vertical') cuts.push({ id: t.id, x: +t.value }); else funcs.push({ id: t.id, f: () => +t.value });
+    } else {
+      if ((t.axesId ?? t.parentId) !== o.axesId) continue;
+      const F = TYPES[t.type]?.curveFrame?.(t, ctx);
+      if (F) funcs.push({ id: t.id, f: F.f, X0: F.X0, X1: F.X1 });
+    }
+  }
+  return { funcs, cuts };
+}
+/** Keep the part of a polygon on one side of a line: inside(p) and the crossing point of an edge. */
+function clipPoly(poly, inside, cross) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], ia = inside(a), ib = inside(b);
+    if (ia) out.push(a);
+    if (ia !== ib) out.push(cross(a, b));
+  }
+  return out;
+}
+const clipX = (poly, x0, keepRight) => clipPoly(poly, (p) => (keepRight ? p[0] >= x0 : p[0] <= x0), (a, b) => [x0, a[1] + ((b[1] - a[1]) * (x0 - a[0])) / (b[0] - a[0])]);
+const clipY = (poly, y0, keepUp) => clipPoly(poly, (p) => (keepUp ? p[1] >= y0 : p[1] <= y0), (a, b) => [a[0] + ((b[0] - a[0]) * (y0 - a[1])) / (b[1] - a[1]), y0]);
+function regionPolys(o, ctx) {
+  const G = ctx.frameOf(o);
+  if (!G) return [];
+  const { funcs, cuts } = regionBounds(o, ctx);
+  if (funcs.length < 2 && !(funcs.length === 1 && cuts.length)) return [];
+  const X0 = G.X0, X1 = G.X1;
+  // sample points: an even spread plus every crossing of two graphs (so the faces close exactly there)
+  const xs = [];
+  const N = 900;
+  for (let i = 0; i <= N; i++) xs.push(X0 + ((X1 - X0) * i) / N);
+  for (let i = 0; i < funcs.length; i++) for (let j = i + 1; j < funcs.length; j++) {
+    const h = (x) => funcs[i].f(x) - funcs[j].f(x);
+    let xa = X0, ha = h(xa);
+    for (let k = 1; k <= 600; k++) {
+      const xb = X0 + ((X1 - X0) * k) / 600, hb = h(xb);
+      if (isFinite(ha) && isFinite(hb) && (ha === 0 || ha * hb < 0) && Math.abs(hb - ha) < 4 * (G.Y1 - G.Y0)) {
+        let a = xa, b = xb;
+        for (let it = 0; it < 60; it++) { const m = (a + b) / 2; if (h(a) * h(m) <= 0) b = m; else a = m; }
+        xs.push((a + b) / 2);
+      }
+      xa = xb; ha = hb;
+    }
+  }
+  const cutXs = [...new Set(cuts.map((c) => c.x))].filter((x) => x > X0 && x < X1).sort((a, b) => a - b);
+  xs.push(...cutXs);
+  xs.sort((a, b) => a - b);
+  const pieces = [];
+  let lo = { x: X0, cut: null };
+  for (const cx of [...cutXs, X1]) {
+    const hi = cx === X1 && !cutXs.includes(X1) ? { x: X1, cut: null } : { x: cx, cut: cuts.find((c) => c.x === cx) };
+    pieces.push([lo, hi]);
+    lo = hi;
+  }
+  const rows = (x) => {
+    const v = funcs.map((fn) => ({ id: fn.id, y: fn.f(x) })).filter((r) => isFinite(r.y));
+    return v.length === funcs.length ? v.sort((a, b) => a.y - b.y) : null;
+  };
+  const faces = [];
+  const eps = 1e-9 * (1 + G.Y1 - G.Y0);
+  for (const [a, b] of pieces) {
+    const px = xs.filter((x) => x >= a.x - 1e-12 && x <= b.x + 1e-12);
+    if (px.length < 2) continue;
+    const R = px.map((x) => ({ x, r: rows(x) }));
+    for (let j = 0; j < funcs.length - 1; j++) {
+      let cur = null;
+      const close = (endBounded, endId) => {
+        if (cur && cur.lowPts.length > 1) { cur.rightB = endBounded; if (endId) cur.ids.add(endId); faces.push(cur); }
+        cur = null;
+      };
+      R.forEach(({ x, r }, k) => {
+        const h = r ? r[j + 1].y - r[j].y : 0;
+        if (r && h > eps) {
+          if (!cur) {
+            const atStart = k === 0;
+            cur = { lowPts: [], upPts: [], ids: new Set(), leftB: atStart ? !!a.cut : true };
+            if (atStart && a.cut) cur.ids.add(a.cut.id);
+            // the crossing point just before
+            if (!atStart && R[k - 1].r) { const rr = R[k - 1].r; cur.lowPts.push([R[k - 1].x, rr[j].y]); cur.upPts.push([R[k - 1].x, rr[j + 1].y]); }
+          }
+          cur.lowPts.push([x, r[j].y]); cur.upPts.push([x, r[j + 1].y]);
+          cur.ids.add(r[j].id); cur.ids.add(r[j + 1].id);
+        } else if (cur) {
+          if (r) { cur.lowPts.push([x, r[j].y]); cur.upPts.push([x, r[j + 1].y]); }
+          close(!!r, null);
+        }
+      });
+      if (cur) close(!!b.cut, b.cut?.id);
+    }
+  }
+  const poly = (fc) => [...fc.lowPts, ...fc.upPts.slice().reverse()];
+  let polys;
+  const closed = faces.filter((fc) => fc.leftB && fc.rightB);
+  if (o.range) {
+    // shade between the graphs, from a to b – the part they enclose if they do, otherwise the strip between them
+    const lo2 = Math.min(+o.range.a, +o.range.b), hi2 = Math.max(+o.range.a, +o.range.b);
+    const cut = (list) => list.map((fc) => {
+      let p = poly(fc);
+      if (o.range.axis === 'y') { p = clipY(p, lo2, true); p = clipY(p, hi2, false); } else { p = clipX(p, lo2, true); p = clipX(p, hi2, false); }
+      return p;
+    }).filter((p) => p.length > 2);
+    polys = cut(closed);
+    if (!polys.length) polys = cut(faces);
+  } else {
+    // the enclosed region(s): closed on both sides, between the outermost x = a lines if there are two or more,
+    // and touching as many of the chosen lines as possible
+    let cand = closed;
+    if (cutXs.length >= 2) {
+      const c0 = cutXs[0], c1 = cutXs[cutXs.length - 1];
+      cand = closed.filter((fc) => fc.lowPts[0][0] >= c0 - 1e-9 && fc.lowPts[fc.lowPts.length - 1][0] <= c1 + 1e-9);
+    }
+    const best = Math.max(0, ...cand.map((fc) => fc.ids.size));
+    polys = cand.filter((fc) => fc.ids.size === best).map(poly);
+  }
+  // keep inside the axes
+  return polys.map((p) => clipY(clipY(clipX(clipX(p, X0, true), X1, false), G.Y0, true), G.Y1, false)).filter((p) => p.length > 2);
+}
+registerType({
+  type: 'gregion', label: 'Region between graphs', space: 'graph',
+  defaults: (a) => childDefaults(a, { bounds: a?.bounds ?? [], range: a?.range ?? null, label: '', edges: false, ...fillDefaults('#f5a623', 0.4), color: '#000000', lw: 0.6, dash: 'solid', ...textDefaults }),
+  fields: (o) => [
+    { type: 'help', label: o.range ? 'Shaded between the two graphs you clicked. Drag the handles on the axis to change where it starts and ends.' : 'The region enclosed by the graphs and lines you clicked. It updates if you change a graph.' },
+    ...(o.range ? [{ type: 'row', label: o.range.axis === 'y' ? 'Between y =' : 'Between x =', fields: [{ key: 'range.a', label: 'From', type: 'number', step: 0.5 }, { key: 'range.b', label: 'To', type: 'number', step: 0.5 }] }] : []),
+    { key: 'edges', label: 'Outline the region', type: 'toggle' },
+    { key: 'label', label: 'Label (e.g. R)', type: 'text' },
+    ...fillFields(), ...strokeFields('Outline'), ...textFields(),
+  ],
+  isBroken: (o, ctx) => { const { funcs, cuts } = regionBounds(o, ctx); return funcs.length + cuts.length < 2; },
+  render(o, ctx) {
+    const G = ctx.frameOf(o); if (!G) return [];
+    const polys = regionPolys(o, ctx);
+    const out = polys.map((p) => ({ k: 'path', pts: p.map((q) => G.toW(q[0], q[1])), closed: true, color: o.edges ? o.color : 'none', lw: o.lw, dash: o.dash, fill: o.fill, fillOpacity: o.fillOpacity, fillable: true, part: 'fill' }));
+    if (o.label && polys.length) {
+      const p = polys[0], c = p.reduce((s, q) => [s[0] + q[0] / p.length, s[1] + q[1] / p.length], [0, 0]);
+      out.push({ k: 'text', p: G.toW(c[0], c[1]), text: o.label, ...T(o), part: 'label' });
+    }
+    return out;
+  },
+  partName: (o, p) => ({ fill: 'Shaded region', label: 'Label' }[p] || p),
+  textKey: (o, p) => (p === 'label' ? 'label' : null),
+  handles: (o) => (!o.range ? [] : o.range.axis === 'y'
+    ? [{ p: [0, +o.range.a], set: (o2, [, y]) => { o2.range.a = y; } }, { p: [0, +o.range.b], set: (o2, [, y]) => { o2.range.b = y; } }]
+    : [{ p: [+o.range.a, 0], set: (o2, [x]) => { o2.range.a = x; } }, { p: [+o.range.b, 0], set: (o2, [x]) => { o2.range.b = x; } }]),
+  translate: null,
+});
+const refOf = (p) => ({ id: p.ref.id, ...(p.ref.axis ? { axis: p.ref.axis } : {}) });
 
 // ------------------------------------------------------------------ POLYGON / LINE GRAPH ON AXES
 registerType({
@@ -614,12 +806,13 @@ const lineEq = (px, py, slope) => {
 registerType({
   type: 'gparline', label: 'Parallel line (graph)',
   defaults: (a) => ({
-    fnId: a?.fnId ?? null, x: a?.x ?? 0, px: a?.px ?? 0, py: a?.py ?? 0, kind: a?.kind ?? 'parallel', showPoint: true, showEq: false, label: '', labelPos: 'above right',
+    fnId: a?.fnId ?? null, x: a?.x ?? 0, px: a?.px ?? 0, py: a?.py ?? 0, kind: a?.kind ?? 'parallel', extent: 'full', s1: -2, s2: 2, showPoint: true, showEq: false, label: '', labelPos: 'above right',
     ...strokeDefaults, color: '#1c64f2', lw: 1, ...textDefaults,
   }),
   fields: [
     { key: 'kind', label: 'Line', type: 'segmented', options: [['parallel', '∥ Parallel'], ['perpendicular', '⊥ Perpendicular']] },
     { type: 'row', label: 'Passes through', fields: [{ key: 'px', label: 'x', type: 'number', step: 0.5 }, { key: 'py', label: 'y', type: 'number', step: 0.5 }] },
+    { key: 'extent', label: 'Length', type: 'segmented', options: [['full', 'Across the graph'], ['segment', 'Set by its handles']] },
     { key: 'showPoint', label: 'Dot at that point', type: 'toggle' },
     { key: 'showEq', label: 'Label with its equation', type: 'toggle' },
   ],
@@ -634,9 +827,12 @@ registerType({
     const g = gparGeo(o, ctx);
     if (!g) return null;
     const { F, slope, px, py } = g, P = F.toW(px, py);
-    if (!isFinite(slope)) return { g, P, pts: [[F.toW(px, F.Y0), F.toW(px, F.Y1)]] };
+    const dir = !isFinite(slope) ? [0, 1] : norm(sub(F.toW(px + 1, py + slope), P));
+    // a set length: s1, s2 are distances (cm) from the point along the line
+    if (o.extent === 'segment') return { g, P, dir, pts: [[[P[0] + dir[0] * o.s1, P[1] + dir[1] * o.s1], [P[0] + dir[0] * o.s2, P[1] + dir[1] * o.s2]]] };
+    if (!isFinite(slope)) return { g, P, dir, pts: [[F.toW(px, F.Y0), F.toW(px, F.Y1)]] };
     const lines = sampleFunction((x) => py + slope * (x - px), F.AX0, F.AX1, F.Y0, F.Y1, 8);
-    return { g, P, pts: lines.map((l) => [F.toW(...l[0]), F.toW(...l[l.length - 1])]) };
+    return { g, P, dir, pts: lines.map((l) => [F.toW(...l[0]), F.toW(...l[l.length - 1])]) };
   },
   points(o, ctx) { const e = this.ends(o, ctx); return e ? { p: e.P } : {}; },
   lines(o, ctx) { const e = this.ends(o, ctx); return e?.pts[0] ? { line: e.pts[0] } : {}; },
@@ -656,13 +852,30 @@ registerType({
   handles(o, ctx) {
     const g = gparGeo(o, ctx);
     if (!g) return [];
-    return [{
+    const e = this.ends(o, ctx);
+    const out = [{
       p: g.F.toW(g.px, g.py), free: true, data: true,
       set: (o2, p, m) => {
         const st = m?.shift ? 0.01 : g.F.snap || 0.5, q = g.F.fromW(p[0], p[1]);
         o2.px = +(Math.round(q[0] / st) * st).toFixed(6); o2.py = +(Math.round(q[1] / st) * st).toFixed(6);
       },
     }];
+    // drag either end to set the line's length (½ cm steps; Shift = any length)
+    if (e?.pts.length) {
+      const P = e.P, sOf = (q) => (q[0] - P[0]) * e.dir[0] + (q[1] - P[1]) * e.dir[1];
+      const first = e.pts[0][0], last = e.pts[e.pts.length - 1][1];
+      const a0 = Math.min(sOf(first), sOf(last)), b0 = Math.max(sOf(first), sOf(last));
+      [[a0, 1], [b0, 2]].forEach(([s0, which]) => out.push({
+        p: [P[0] + e.dir[0] * s0, P[1] + e.dir[1] * s0], free: true, data: true,
+        set: (o2, p, m) => {
+          let s = sOf(p);
+          s = m?.shift ? Math.round(s * 100) / 100 : Math.round(s * 2) / 2;
+          if (o2.extent !== 'segment') { o2.extent = 'segment'; o2.s1 = Math.round(a0 * 100) / 100; o2.s2 = Math.round(b0 * 100) / 100; }
+          if (which === 1) o2.s1 = Math.min(s, o2.s2 - 0.25); else o2.s2 = Math.max(s, o2.s1 + 0.25);
+        },
+      }));
+    }
+    return out;
   },
 });
 // tangents can be picked as graph lines too (for parallel / perpendicular lines and further tangents)
@@ -739,6 +952,28 @@ registerModule({
       make: ([a, b], api) => {
         const fn = [...api.ctx.objects].reverse().find((o) => o.type === 'function' && o.axesId === a.axesId);
         return api.create('area', { axesId: a.axesId, upper: fn?.expr ?? 'x', lower: '0', degrees: !!fn?.degrees, from: Math.min(a.g[0], b.g[0]), to: Math.max(a.g[0], b.g[0]), label: '' });
+      },
+    },
+    {
+      label: 'Enclosed region', icon: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5C8 3.5 16 3.5 19.5 16.5Z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M3 21C7 1 17 1 21 21"/><path d="M2 16.5H22"/></svg>', steps: 'glines',
+      hint: (picks) => (picks.length < 2 ? 'Click each graph or line around the region (the axes count too)' : 'Click more lines, or press Enter (or click the last one again) to shade the region'),
+      make: (picks, api) => {
+        const ax = picks.find((p) => p.axesId)?.axesId;
+        const bounds = [];
+        for (const p of picks) if (p.axesId === ax && !bounds.some((b) => b.id === p.ref.id && b.axis === p.ref.axis)) bounds.push(refOf(p));
+        return bounds.length >= 2 ? api.create('gregion', { axesId: ax, bounds }) : null;
+      },
+    },
+    {
+      label: 'Shade between graphs', icon: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6.2L8 15.6L16 12.4L16 4.6C13 5.6 11 6 8 6.2Z" fill="currentColor" fill-opacity=".28" stroke="none"/><path d="M2 21L22 11"/><path d="M2 5.5C9 6.5 15 5 22 2.5"/><path d="M8 19V3M16 19V3" stroke-dasharray="2 2"/></svg>', steps: ['gline', 'gline', 'graph', 'graph'],
+      hint: ['Click the first graph (or line)', 'Click the second graph', 'Click where the shading starts – on the x-axis (or on the y-axis)', 'Click where it ends'],
+      make: ([p, q, a, b], api) => {
+        if (!p || !q || p.axesId !== q.axesId) return null;
+        if (!a || !b) return api.create('gregion', { axesId: p.axesId, bounds: [refOf(p), refOf(q)] });
+        // both ends on the y-axis (x about 0, and further apart up than across): a y range; otherwise x
+        const yr = Math.abs(a.g[1] - b.g[1]) > Math.abs(a.g[0] - b.g[0]);
+        const range = yr ? { axis: 'y', a: Math.min(a.g[1], b.g[1]), b: Math.max(a.g[1], b.g[1]) } : { axis: 'x', a: Math.min(a.g[0], b.g[0]), b: Math.max(a.g[0], b.g[0]) };
+        return api.create('gregion', { axesId: p.axesId, bounds: [refOf(p), refOf(q)], range });
       },
     },
     {
@@ -844,7 +1079,7 @@ Object.assign(TYPES.function, {
   partFields: (o, p) => (p === 'curve' ? [{ key: 'expr', label: 'y =', type: 'text' }, { key: 'degrees', label: 'Trig in degrees', type: 'toggle' }] : []),
 });
 Object.assign(TYPES.gpoint, {
-  points(o, ctx) { const G = ctx.frameOf(o); return G ? { p: G.toW(o.x, o.y) } : {}; },
+  points(o, ctx) { const G = ctx.frameOf(o); return G ? { p: G.toW(o.x, gpY(o, ctx)) } : {}; },
   partName: (o, p) => ({ point: 'Point', label: 'Label', drop: 'Dashed lines' }[p] || p),
   textKey: (o, p) => (p === 'label' && !o.coordLabel ? 'label' : null),
   partFields: (o, p) => (p === 'point' ? [{ key: 'style', label: 'Marker', type: 'segmented', options: [['dot', '●'], ['open', '○'], ['cross', '×']] }, { key: 'size', label: 'Size', type: 'slider', min: 0.5, max: 5, step: 0.25 }, { key: 'dropLines', label: 'Dashed lines to axes', type: 'toggle' }] : p === 'label' ? [{ key: 'coordLabel', label: 'Show coordinates', type: 'toggle' }] : []),
@@ -862,3 +1097,4 @@ Object.assign(TYPES.gpoly, {
   partName: (o, p) => (p === 'shape' ? 'Shape' : p === 'label' ? 'Label' : p.startsWith('vl') ? `Vertex label ${+p.slice(2) + 1}` : `Point ${+p.slice(2) + 1}`),
   textKey: (o, p) => (p === 'label' ? 'labelText' : null),
 });
+TYPES.axes.stepCounts = (o) => ({ nx: Math.max(1, Math.round((o.xmax - o.xmin) / o.xstep)) || null, ny: Math.max(1, Math.round((o.ymax - o.ymin) / o.ystep)) || null });

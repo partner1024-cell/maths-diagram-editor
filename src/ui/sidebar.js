@@ -10,8 +10,8 @@ const TOOL_GROUPS = {
   basic: [['Points & lines', ['Point', 'Midpoint', 'Segment', 'Vector', 'Arrow', 'Parallel line', 'Perpendicular line']], ['Angles', ['Angle', 'Angle of given size']],
     ['Shapes', ['Polygon', 'Rectangle', 'Regular polygon', 'Circle', 'Sector / arc']], ['Text & grids', ['Text', 'Grid', 'North line']], ['Number lines', ['Number line', 'Inequality']]],
   graphing: [['Axes', ['Coordinate axes', 'Axis']], ['Graphs', ['Function y = f(x)', 'Function (no axes)', 'Line graph']],
-    ['Lines', ['Tangent', 'Normal', 'Parallel line', 'Perpendicular line', 'Vertical line x = a', 'Horizontal line y = b']], ['Regions & shapes', ['Shaded area', 'Shape on grid']]],
-  charts: [['Charts', ['Bar chart', 'Histogram', 'Pie chart', 'Box plot', 'Scatter graph', 'Line graph / cumulative frequency', 'Stem and leaf']],
+    ['Lines', ['Tangent', 'Normal', 'Parallel line', 'Perpendicular line', 'Vertical line x = a', 'Horizontal line y = b']], ['Regions & shapes', ['Shaded area', 'Enclosed region', 'Shade between graphs', 'Shape on grid']]],
+  charts: [['Charts', ['Bar chart', 'Histogram', 'Pie chart', 'Box plot', 'Scatter graph', 'Line graph', 'Stem and leaf']],
     ['Probability & sets', ['Venn diagram (2 sets)', 'Venn diagram (3 sets)', 'Tree diagram', 'Frequency tree']]],
 };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

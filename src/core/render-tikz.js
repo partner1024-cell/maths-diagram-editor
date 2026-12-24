@@ -29,6 +29,7 @@ function styleOpts(p, ct, { stroke = true, fill = true } = {}) {
     if (cn !== 'black') o.push(`draw=${cn}`);
     o.push(`line width=${n(lw)}pt`);
     if (p.dash && p.dash !== 'solid') o.push(p.dash);
+    if (p.drawOpacity != null && p.drawOpacity < 1) o.push(`draw opacity=${n(p.drawOpacity)}`);
   }
   const hasFill = fill && p.fill && p.fill !== 'none';
   if (hasFill) {
@@ -106,11 +107,18 @@ function primToTikz(p, ct) {
     const fam = { sans: '\\sffamily', mono: '\\ttfamily' }[p.font || RENDER_OPTS.font] || '';
     if (size || p.bold || p.italic || fam) o.push(`font=${fam}${size}${p.bold ? '\\bfseries' : ''}${p.italic ? '\\itshape' : ''}`);
     if (p.bg && p.bg !== 'none') o.push(`fill=${ct.name(p.bg)}`);
-    if (p.border && p.border !== 'none') o.push(`draw=${ct.name(p.border)}`, 'line width=0.6pt');
+    if (p.border && p.border !== 'none') o.push(`draw=${ct.name(p.border)}`, `line width=${n(p.borderW ?? 0.6)}pt`);
     if ((p.bg && p.bg !== 'none') || (p.border && p.border !== 'none')) o.push(`inner sep=${n(p.pad ?? 2.5)}pt`);
     if (p.rotate) o.push(`rotate=${n(p.rotate)}`);
     if (p.opacity != null && p.opacity < 1) o.push(`opacity=${n(p.opacity)}`);
-    return `\\node${optStr(o)} at ${P(p.p)} {${labelToTikz(p.text)}};`;
+    if (p.textOpacity != null && p.textOpacity < 1) o.push(`text opacity=${n(p.textOpacity)}`);
+    // text boxes: a fixed width wraps the text; new lines become \\
+    const multi = !!p.width || String(p.text).includes('\n');
+    if (p.width) o.push(`text width=${n(p.width)}cm`);
+    if (multi) o.push(`align=${p.align || (p.width ? 'left' : 'center')}`);
+    const ul = (t) => (p.underline && t ? `\\underline{${t}}` : t);
+    const body = multi ? String(p.text).split('\n').map((l) => ul(labelToTikz(l)) || '\\mbox{}').join(' \\\\ ') : ul(labelToTikz(p.text));
+    return `\\node${optStr(o)} at ${P(p.p)} {${body}};`;
   }
   if (p.k === 'region') {
     const [x0, y0, x1, y1] = p.box;
